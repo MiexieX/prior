@@ -1,0 +1,67 @@
+% Four DCVR tables (no RAC, no 4-candidate controls).
+% All metrics: higher is better. pt = percentage points (delta x 100).
+
+\begin{table*}[t]
+\centering
+\caption{DCVR on MIMIC-CXR (test, 3,852). DCVR reranks four beam candidates from
+the frozen official Stage-2 model; no fine-tuning and no prior report.}
+\label{tab:cxr_dcvr_compare}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lcccccccccc}
+\toprule
+Method & RadGraph & CheX-5 & CheX-all & P & R & B-4 & MTR & R-L & CIDEr & RCB \\
+\midrule
+Official Stage 2            & 0.2955 & 0.5621 & 0.5114 & 0.5410 & 0.4850 & 0.1748 & 0.1895 & 0.3239 & 0.4070 & 0.9817 \\
+Self-trained Stage 2 (ep21) & 0.2918 & 0.5562 & 0.5151 & 0.5384 & 0.4938 & 0.1708 & 0.1871 & 0.3225 & 0.3896 & 0.9777 \\
+Official + DCVR             & \textbf{0.2978} & \textbf{0.5832} & \textbf{0.5334} & 0.5448 & \textbf{0.5225} & \textbf{0.1758} & \textbf{0.1910} & 0.3237 & \textbf{0.4147} & \textbf{1.0069} \\
+\bottomrule
+\end{tabular}}
+\end{table*}
+
+\begin{table*}[t]
+\centering
+\caption{DCVR on MIMIC-ABN (test, 844). The author anchor is the PriorRG row from
+the original paper; the single-path row is our ABN fine-tuned reproduction.}
+\label{tab:abn_dcvr_compare}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lcccccccccc}
+\toprule
+Method & RadGraph & CheX-5 & CheX-all & P & R & B-4 & MTR & R-L & CIDEr & RCB \\
+\midrule
+Author ABN anchor         & \textbf{0.2000} & 0.5151 & 0.4714 & 0.4672 & 0.4757 & \textbf{0.1021} & 0.1402 & \textbf{0.2423} & -- & 0.7735 \\
+Our ABN single path (ep1) & 0.1907 & 0.5175 & 0.4790 & 0.4751 & 0.4829 & 0.0947 & 0.1372 & 0.2361 & 0.1628 & 0.7644 \\
+ABN + DCVR                & 0.1930 & \textbf{0.5183} & \textbf{0.4813} & 0.4562 & \textbf{0.5093} & 0.0994 & \textbf{0.1424} & 0.2379 & \textbf{0.1902} & \textbf{0.7737} \\
+\bottomrule
+\end{tabular}}
+\end{table*}
+
+\begin{table*}[t]
+\centering
+\caption{MIMIC-CXR improvement in percentage points (pt). Positive is better.}
+\label{tab:cxr_dcvr_pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lcccccccccc}
+\toprule
+Comparison & RadGraph & CheX-5 & CheX-all & P & R & B-4 & MTR & R-L & CIDEr & RCB \\
+\midrule
+Self-trained vs official & -0.37 & -0.59 & +0.37 & -0.26 & +0.88 & -0.40 & -0.24 & -0.14 & -1.74 & -0.40 \\
+DCVR vs official         & \textbf{+0.23} & \textbf{+2.11} & \textbf{+2.20} & +0.38 & \textbf{+3.75} & +0.10 & +0.15 & -0.02 & +0.77 & \textbf{+2.52} \\
+\bottomrule
+\end{tabular}}
+\end{table*}
+
+\begin{table*}[t]
+\centering
+\caption{MIMIC-ABN improvement in percentage points (pt). Positive is better.}
+\label{tab:abn_dcvr_pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lcccccccccc}
+\toprule
+Comparison & RadGraph & CheX-5 & CheX-all & P & R & B-4 & MTR & R-L & CIDEr & RCB \\
+\midrule
+Our single path vs anchor & -0.93 & +0.24 & +0.76 & +0.79 & +0.72 & -0.74 & -0.30 & -0.62 & -- & -0.91 \\
+DCVR vs our single path   & \textbf{+0.23} & +0.08 & +0.23 & -1.89 & \textbf{+2.64} & +0.47 & +0.53 & +0.18 & \textbf{+2.73} & \textbf{+0.93} \\
+DCVR vs author anchor     & -0.70 & +0.32 & +0.99 & -1.10 & \textbf{+3.36} & -0.27 & +0.22 & -0.44 & -- & +0.02 \\
+\bottomrule
+\end{tabular}}
+\end{table*}

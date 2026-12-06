@@ -1,0 +1,65 @@
+% Paper-style tables (booktabs). Metrics follow the original PriorRG Table 1:
+% B-1..B-4, METEOR (MTR), ROUGE-L (R-L), CheXbert micro P/R/F1.
+% All metrics: higher is better.
+
+\begin{table*}[t]
+\centering
+\caption{Report generation results on MIMIC-CXR (test, 3,852). B-1--B-4: BLEU-1--4;
+MTR: METEOR; R-L: ROUGE-L; P/R/F1: CheXbert 14-finding micro precision/recall/F1.
+DCVR reranks four candidates from the frozen official Stage-2 model.}
+\label{tab:cxr_main}
+\begin{tabular}{lccccccccc}
+\toprule
+Method & B-1 & B-2 & B-3 & B-4 & MTR & R-L & P & R & F1 \\
+\midrule
+Official Stage 2            & 0.412 & 0.290 & 0.220 & 0.175 & 0.190 & 0.324 & 0.541 & 0.485 & 0.511 \\
+Self-trained Stage 2 (ep21) & 0.406 & 0.283 & 0.215 & 0.171 & 0.187 & 0.323 & 0.538 & 0.494 & 0.515 \\
+C consensus rerank          & \textbf{0.418} & \textbf{0.293} & \textbf{0.222} & \textbf{0.176} & \textbf{0.191} & 0.324 & \textbf{0.548} & 0.500 & 0.523 \\
+Official + DCVR             & \textbf{0.418} & 0.292 & 0.221 & \textbf{0.176} & \textbf{0.191} & 0.324 & 0.545 & \textbf{0.523} & \textbf{0.533} \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{table*}[t]
+\centering
+\caption{Report generation results on MIMIC-ABN (test, 844). The author anchor is the
+PriorRG row reported in the original paper; the single-path row is our ABN fine-tuned
+reproduction. DCVR/RAC use our ABN checkpoint.}
+\label{tab:abn_main}
+\begin{tabular}{lccccccccc}
+\toprule
+Method & B-1 & B-2 & B-3 & B-4 & MTR & R-L & P & R & F1 \\
+\midrule
+Author ABN anchor              & 0.326 & 0.201 & \textbf{0.139} & \textbf{0.102} & 0.140 & \textbf{0.242} & 0.467 & 0.476 & 0.471 \\
+Our ABN single path (ep1)      & 0.318 & 0.193 & 0.132 & 0.095 & 0.137 & 0.236 & 0.475 & 0.483 & 0.479 \\
+candidate0                     & 0.328 & 0.200 & 0.137 & 0.100 & 0.141 & 0.239 & 0.471 & 0.476 & 0.473 \\
+DCVR                           & \textbf{0.331} & \textbf{0.202} & 0.138 & 0.099 & 0.142 & 0.238 & 0.456 & 0.509 & 0.481 \\
+DCVR + RAC                     & 0.322 & 0.196 & 0.134 & 0.096 & \textbf{0.147} & 0.238 & 0.450 & \textbf{0.563} & \textbf{0.500} \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{table*}[t]
+\centering
+\caption{RCB components. RCB = RadGraph partial + BLEU-4 + CheXbert-all micro F1.}
+\label{tab:rcb}
+\begin{tabular}{lcccc}
+\toprule
+Dataset / Method & RadGraph & BLEU-4 & CheX F1 & RCB \\
+\midrule
+\multicolumn{5}{l}{\emph{MIMIC-CXR (test, 3,852)}} \\
+Official Stage 2            & 0.296 & 0.175 & 0.511 & 0.982 \\
+Self-trained Stage 2 (ep21) & 0.292 & 0.171 & 0.515 & 0.978 \\
+C consensus rerank          & 0.295 & 0.176 & 0.523 & 0.994 \\
+Official + DCVR             & \textbf{0.298} & 0.176 & 0.533 & 1.007 \\
+Official + DCVR + RAC       & \textbf{0.299} & \textbf{0.179} & \textbf{0.558} & \textbf{1.037} \\
+\midrule
+\multicolumn{5}{l}{\emph{MIMIC-ABN (test, 844)}} \\
+Author ABN anchor           & 0.200 & \textbf{0.102} & 0.471 & 0.774 \\
+Our ABN single path (ep1)   & 0.191 & 0.095 & 0.479 & 0.764 \\
+candidate0                  & 0.192 & 0.100 & 0.473 & 0.765 \\
+DCVR                        & 0.193 & 0.099 & 0.481 & 0.774 \\
+DCVR + RAC                  & \textbf{0.196} & 0.096 & \textbf{0.500} & \textbf{0.792} \\
+\bottomrule
+\end{tabular}
+\end{table*}

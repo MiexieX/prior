@@ -1,0 +1,66 @@
+% Full-metric DCVR tables (booktabs).
+% RCB = RadGraph + BLEU-4 + CheX-all. All metrics: higher is better.
+% C/candidate0 (4-candidate controls) are intentionally NOT in the main table;
+% they belong to the significance/appendix.
+
+\begin{table*}[t]
+\centering
+\caption{Report generation results on MIMIC-CXR (test, 3,852). DCVR reranks four
+beam candidates from the frozen official Stage-2 model; it does not fine-tune
+the generator and does not use the prior report. RCB = RadGraph + BLEU-4 +
+CheX-all.}
+\label{tab:cxr_dcvr_full}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lcccccccccc}
+\toprule
+Method & RadGraph & CheX-5 & CheX-all & P & R & B-4 & MTR & R-L & CIDEr & RCB \\
+\midrule
+Official Stage 2            & 0.296 & 0.562 & 0.511 & 0.541 & 0.485 & 0.175 & 0.190 & 0.324 & 0.407 & 0.982 \\
+Self-trained Stage 2 (ep21) & 0.292 & 0.556 & 0.515 & 0.538 & 0.494 & 0.171 & 0.187 & 0.323 & 0.390 & 0.978 \\
+Official + DCVR             & \textbf{0.298} & \textbf{0.583} & \textbf{0.533} & 0.545 & \textbf{0.523} & \textbf{0.176} & \textbf{0.191} & 0.324 & 0.415 & \textbf{1.007} \\
+$\Delta$ DCVR vs official   & +0.002 & +0.021 & +0.022 & +0.004 & +0.038 & +0.001 & +0.002 & 0.000 & +0.008 & +0.025 \\
+Official + DCVR + RAC       & \textbf{0.299} & \textbf{0.612} & \textbf{0.558} & 0.537 & \textbf{0.581} & \textbf{0.179} & \textbf{0.195} & 0.322 & 0.390 & \textbf{1.037} \\
+$\Delta$ RAC vs DCVR        & +0.001 & +0.029 & +0.025 & -0.008 & +0.059 & +0.004 & +0.004 & -0.002 & -0.025 & +0.030 \\
+$\Delta$ RAC vs official    & +0.003 & +0.050 & +0.047 & -0.004 & +0.096 & +0.005 & +0.006 & -0.002 & -0.017 & +0.055 \\
+\bottomrule
+\end{tabular}}
+\end{table*}
+
+\begin{table*}[t]
+\centering
+\caption{Report generation results on MIMIC-ABN (test, 844). The author anchor is
+the PriorRG row from the original paper; the single-path row is our ABN
+fine-tuned reproduction. DCVR/RAC use our ABN checkpoint.}
+\label{tab:abn_dcvr_full}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lcccccccccc}
+\toprule
+Method & RadGraph & CheX-5 & CheX-all & P & R & B-4 & MTR & R-L & CIDEr & RCB \\
+\midrule
+Author ABN anchor            & \textbf{0.200} & 0.515 & 0.471 & 0.467 & 0.476 & \textbf{0.102} & 0.140 & \textbf{0.242} & -- & 0.774 \\
+Our ABN single path (ep1)    & 0.191 & 0.518 & 0.479 & 0.475 & 0.483 & 0.095 & 0.137 & 0.236 & 0.163 & 0.764 \\
+ABN + DCVR                   & 0.193 & \textbf{0.518} & \textbf{0.481} & 0.456 & \textbf{0.509} & 0.099 & 0.142 & 0.238 & \textbf{0.190} & \textbf{0.774} \\
+$\Delta$ DCVR vs single      & +0.002 & +0.001 & +0.002 & -0.019 & +0.026 & +0.005 & +0.005 & +0.002 & +0.027 & +0.009 \\
+ABN + DCVR + RAC             & \textbf{0.196} & \textbf{0.539} & \textbf{0.500} & 0.450 & \textbf{0.563} & 0.096 & \textbf{0.147} & 0.238 & 0.185 & \textbf{0.792} \\
+$\Delta$ RAC vs DCVR         & +0.003 & +0.020 & +0.019 & -0.006 & +0.053 & -0.004 & +0.005 & 0.000 & -0.005 & +0.018 \\
+$\Delta$ RAC vs author       & -0.004 & +0.023 & +0.029 & -0.017 & +0.087 & -0.006 & +0.007 & -0.004 & -- & +0.018 \\
+\bottomrule
+\end{tabular}}
+\end{table*}
+
+\begin{table*}[t]
+\centering
+\caption{Delta of DCVR/RAC against the corresponding single-path baseline.
+CXR: vs.\ official Stage 2; ABN: vs.\ our ABN single path.}
+\label{tab:dcvr_delta}
+\begin{tabular}{lcccccccccc}
+\toprule
+Setting & RadGraph & CheX-5 & CheX-all & P & R & B-4 & MTR & R-L & CIDEr & RCB \\
+\midrule
+CXR: DCVR vs official        & +0.002 & +0.021 & +0.022 & +0.004 & +0.038 & +0.001 & +0.002 & 0.000 & +0.008 & +0.025 \\
+CXR: +RAC vs DCVR            & +0.001 & +0.029 & +0.025 & -0.008 & +0.059 & +0.004 & +0.004 & -0.002 & -0.025 & +0.030 \\
+ABN: DCVR vs single path     & +0.002 & +0.001 & +0.002 & -0.019 & +0.026 & +0.005 & +0.005 & +0.002 & +0.027 & +0.009 \\
+ABN: +RAC vs DCVR            & +0.003 & +0.020 & +0.019 & -0.006 & +0.053 & -0.004 & +0.005 & 0.000 & -0.005 & +0.018 \\
+\bottomrule
+\end{tabular}
+\end{table*}
