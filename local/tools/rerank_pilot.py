@@ -60,9 +60,12 @@ def parse_args():
     p.add_argument("--prior_report_path", default=None,
                    help="optional JSON map sample_id -> prior report text (CFRR)")
     p.add_argument("--prior_report_mode", default="context",
-                   choices=["context", "prefix"],
-                   help="context: prior report in clinical context; prefix: decoder prefix")
+                   choices=["context", "prefix", "none"],
+                   help="context: prior report in clinical context; prefix: decoder prefix; "
+                        "none: do not use prior report text (LRAPO)")
     p.add_argument("--prior_prefix_max_length", type=int, default=150)
+    p.add_argument("--lora_path", default=None,
+                   help="optional PEFT LoRA adapter for the GPT-2 decoder (LRAPO)")
     p.add_argument("--device", default="cuda")
     return p.parse_args()
 
@@ -110,6 +113,12 @@ def build_model(args):
     valid = {k: v for k, v in state.items() if k in current and v.shape == current[k].shape}
     current.update(valid)
     model.load_state_dict(current)
+    if args.lora_path:
+        from peft import PeftModel
+        decoder = model.text_decoder.encoder_decoder.decoder
+        decoder = PeftModel.from_pretrained(decoder, args.lora_path)
+        model.text_decoder.encoder_decoder.decoder = decoder
+        print(f"loaded LoRA adapter: {args.lora_path}", flush=True)
     model.to(args.device).eval()
     return model, tokenizer, model_args
 
