@@ -174,7 +174,8 @@ CXR 主结果：experiments/mimic_cxr/DCVR_test/、RAC_test/
 CXR 候选池：experiments/mimic_cxr/candidates_4beam/
 ABN 结果：experiments/mimic_abn/DCVR/、RAC/
 RSR：experiments/mimic_cxr/RSR/
-CFRR：experiments/mimic_cxr/CFRR/
+CFRR/LRAPO：实验目录已清理；结论见 CFRR_RESEARCH.md、CFRR_DIAGNOSIS.md
+官方 val baseline：experiments/mimic_cxr/official_val_beam3_reports.csv
 显著性：各结果目录下 significance_* / README.md
-记忆：memory/记忆文件3.md（§13–§17）
+记忆：memory/记忆文件3.md（§13–§18）
 ```
