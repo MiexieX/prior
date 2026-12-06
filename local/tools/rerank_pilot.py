@@ -18,7 +18,6 @@ Usage:
 import argparse
 import json
 import os
-import re
 import sys
 
 import pandas as pd
@@ -57,15 +56,6 @@ def parse_args():
     p.add_argument("--num_workers", type=int, default=6)
     p.add_argument("--limit", type=int, default=None)
     p.add_argument("--skip_metrics", action="store_true")
-    p.add_argument("--prior_report_path", default=None,
-                   help="optional JSON map sample_id -> prior report text (CFRR)")
-    p.add_argument("--prior_report_mode", default="context",
-                   choices=["context", "prefix", "none"],
-                   help="context: prior report in clinical context; prefix: decoder prefix; "
-                        "none: do not use prior report text (LRAPO)")
-    p.add_argument("--prior_prefix_max_length", type=int, default=150)
-    p.add_argument("--lora_path", default=None,
-                   help="optional PEFT LoRA adapter for the GPT-2 decoder (LRAPO)")
     p.add_argument("--device", default="cuda")
     return p.parse_args()
 
@@ -91,10 +81,6 @@ def build_model(args):
         "num_beams": args.num_beams,
         "project_name": args.out_dir,
         "use_change_branch": False,
-        "prior_report_path": args.prior_report_path,
-        "prior_report_mode": args.prior_report_mode,
-        "prior_prefix_max_length": args.prior_prefix_max_length,
-        "prior_prefix_dropout": 0.0,
         "chexbert_path": os.path.join(ckpt_dir, "chexbert.pth"),
         "bert_path": os.path.join(ckpt_dir, "google-bert", "bert-base-uncased"),
         "radgraph_path": os.path.join(ckpt_dir, "radgraph"),
@@ -113,20 +99,8 @@ def build_model(args):
     valid = {k: v for k, v in state.items() if k in current and v.shape == current[k].shape}
     current.update(valid)
     model.load_state_dict(current)
-    if args.lora_path:
-        from peft import PeftModel
-        decoder = model.text_decoder.encoder_decoder.decoder
-        decoder = PeftModel.from_pretrained(decoder, args.lora_path)
-        model.text_decoder.encoder_decoder.decoder = decoder
-        print(f"loaded LoRA adapter: {args.lora_path}", flush=True)
     model.to(args.device).eval()
     return model, tokenizer, model_args
-
-
-def clean_report(text):
-    text = re.sub(r'[^\x20-\x7E]', '', str(text).strip())
-    text = re.sub(r'\[(HISTORY|INDICATION|SEP|PAD|CLS|Similar Cases|FINDINGS)\]\s*', '', text)
-    return text.strip()
 
 
 def move_batch(batch, device):
@@ -164,7 +138,8 @@ def generate(model, tokenizer, encoder_outputs, num_beams, num_return_sequences,
         encoder_outputs=encoder_outputs,
     )
     texts = tokenizer.batch_decode(outputs["sequences"], skip_special_tokens=True)
-    return [clean_report(t) for t in texts]
+    import re
+    return [re.sub(r"[^\x20-\x7E]", "", t.strip()) for t in texts]
 
 
 def clinical_agreement(a, b):
@@ -212,15 +187,9 @@ def main():
     for batch_idx, batch in enumerate(loader):
         batch = move_batch(batch, args.device)
         enc = encode(model, batch)
+        cand = generate(model, tokenizer, enc, args.num_beams, args.num_candidates, args.max_length)
         n = len(batch["image_ids"])
-        if model.args.get("prior_report_mode") == "prefix":
-            ids = model.generate(enc, prior_reports=batch.get("prior_reports"))
-            texts = tokenizer.batch_decode(ids, skip_special_tokens=True)
-            texts = [clean_report(t) for t in texts]
-            cand = [[t] for t in texts]
-        else:
-            cand = generate(model, tokenizer, enc, args.num_beams, args.num_candidates, args.max_length)
-            cand = [cand[i * args.num_candidates:(i + 1) * args.num_candidates] for i in range(n)]
+        cand = [cand[i * args.num_candidates:(i + 1) * args.num_candidates] for i in range(n)]
         refs = model.obtain_reference_reports(batch["reference_report"])
         for i, image_id in enumerate(batch["image_ids"]):
             rows.append({

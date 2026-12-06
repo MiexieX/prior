@@ -13,12 +13,6 @@ RESUME_CKPT="${RESUME_CKPT:-}"
 ANN_PATH="${ANN_PATH:-$ANN_CXR}"
 LOAD_CKPT="${LOAD_CKPT:-$PRETRAIN_CKPT}"
 VAL_SPLIT="${VAL_SPLIT:-test}"
-PT_LR="${PT_LR:-5.0e-6}"
-FT_LR="${FT_LR:-5.0e-5}"
-PRIOR_REPORT_PATH="${PRIOR_REPORT_PATH:-}"
-PRIOR_REPORT_MODE="${PRIOR_REPORT_MODE:-context}"
-PRIOR_PREFIX_MAX_LENGTH="${PRIOR_PREFIX_MAX_LENGTH:-150}"
-PRIOR_PREFIX_DROPOUT="${PRIOR_PREFIX_DROPOUT:-0.15}"
 USE_CHANGE_BRANCH="${USE_CHANGE_BRANCH:-no}"
 CHANGE_LABEL_PATH="${CHANGE_LABEL_PATH:-}"
 CHANGE_LOSS_WEIGHT="${CHANGE_LOSS_WEIGHT:-0.1}"
@@ -58,14 +52,6 @@ if [ -n "$CHANGE_LABEL_PATH" ]; then
   CHANGE_ARGS+=(--change_label_path "$CHANGE_LABEL_PATH")
 fi
 
-PRIOR_ARGS=()
-if [ -n "$PRIOR_REPORT_PATH" ]; then
-  PRIOR_ARGS=(--prior_report_path "$PRIOR_REPORT_PATH"
-              --prior_report_mode "$PRIOR_REPORT_MODE"
-              --prior_prefix_max_length "$PRIOR_PREFIX_MAX_LENGTH"
-              --prior_prefix_dropout "$PRIOR_PREFIX_DROPOUT")
-fi
-
 python "$ROOT/local/main_github.py" \
   --data_name "mimic_cxr" \
   --version "best" \
@@ -84,14 +70,13 @@ python "$ROOT/local/main_github.py" \
   --load "$LOAD_CKPT" \
   "${RESUME_ARGS[@]}" \
   "${CHANGE_ARGS[@]}" \
-  "${PRIOR_ARGS[@]}" \
   --ckpt_zoo_dir "$CKPT_DIR" \
   --temporal_fusion_num_blocks 3 \
   --perceiver_num_blocks 3 \
   --num_latents 128 \
   --patience 5 \
-  --pt_lr "$PT_LR" \
-  --ft_lr "$FT_LR" \
+  --pt_lr 5.0e-6 \
+  --ft_lr 5.0e-5 \
   --monitor_metric "RCB" \
   --epochs "$EPOCHS" \
   --batch_size "$BATCH_SIZE"

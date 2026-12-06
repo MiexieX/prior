@@ -53,16 +53,6 @@ def setup_arguments():
                        help='enable the change encoder + clinical-intent gate in Stage 2')
     parse.add_argument('--change_label_path', type=str, default=None,
                        help='JSON produced by local/tools/build_change_labels.py')
-    parse.add_argument('--prior_report_path', type=str, default=None,
-                       help='optional JSON map sample_id -> prior report text (CFRR)')
-    parse.add_argument('--prior_report_mode', type=str, default='context',
-                       choices=['context', 'prefix'],
-                       help='context: append prior report to clinical context; '
-                            'prefix: use it as a decoder prefix (copy-forward)')
-    parse.add_argument('--prior_prefix_max_length', type=int, default=150,
-                       help='max tokens of the prior-report decoder prefix')
-    parse.add_argument('--prior_prefix_dropout', type=float, default=0.15,
-                       help='training-time probability of dropping the prior prefix')
     parse.add_argument('--change_loss_weight', type=float, default=0.1,
                        help='weight of the auxiliary change classification loss')
     parse.add_argument('--change_num_latents', type=int, default=64,

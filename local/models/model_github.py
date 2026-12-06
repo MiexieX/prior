@@ -920,7 +920,7 @@ class TrainLanguageModel(pl.LightningModule):
             return text_embed, inputs['attention_mask']
 
     def forward(self, current_study, context, reference_reports=None, prior_study=None, mode='train',
-                change_labels=None, prior_reports=None):
+                change_labels=None):
         """
         https://lightning.ai/docs/pytorch/stable/common/lightning_module.html#forward
         """
@@ -956,16 +956,9 @@ class TrainLanguageModel(pl.LightningModule):
 
         # ===========language modeling loss or generating reports =================
         if mode == 'train':
-            if (self.args.get('prior_report_mode') == 'prefix'
-                    and prior_reports is not None):
-                decoder_input_ids, decoder_attention_mask, labels_ids = \
-                    self.build_prefix_decoder_inputs(
-                        prior_reports, reference_reports, spatio_temp_feat.device,
-                        training=True)
-            else:
-                report_inputs = self.tokenization(reference_reports, device=spatio_temp_feat.device,
-                                                  max_length=self.args['max_length'])
-                decoder_input_ids, decoder_attention_mask, labels_ids = self.obtain_decoder_input_ids(report_inputs)
+            report_inputs = self.tokenization(reference_reports, device=spatio_temp_feat.device,
+                                              max_length=self.args['max_length'])
+            decoder_input_ids, decoder_attention_mask, labels_ids = self.obtain_decoder_input_ids(report_inputs)
             outputs = self.text_decoder.encoder_decoder(
                 decoder_input_ids=decoder_input_ids,
                 decoder_attention_mask=decoder_attention_mask,
@@ -988,13 +981,10 @@ class TrainLanguageModel(pl.LightningModule):
                     loss = loss + self.args.get('change_loss_weight', 0.1) * change_loss
             return loss
         else:
-            outputs = self.generate(encoder_outputs, prior_reports=prior_reports)
+            outputs = self.generate(encoder_outputs)
             generated_reports = self.tokenizer.batch_decode(outputs, skip_special_tokens=True)
-            # delete illegal characters and any leaked control tokens
+            # delete illegal characters
             generated_reports = [re.sub(r'[^\x20-\x7E]', '', report.strip()) for report in generated_reports]
-            generated_reports = [
-                re.sub(r'\[(HISTORY|INDICATION|SEP|PAD|CLS|Similar Cases|FINDINGS)\]\s*', '', r).strip()
-                for r in generated_reports]
             return generated_reports
 
     # ------------------------------------------------------------------
@@ -1193,87 +1183,7 @@ class TrainLanguageModel(pl.LightningModule):
         generated_reports = self.tokenizer.batch_decode(outputs, skip_special_tokens=True)
         return [re.sub(r"[^\x20-\x7E]", "", report.strip()) for report in generated_reports]
 
-    # ------------------------------------------------------------------
-    # CFRR: copy-forward revision with the prior report as decoder prefix
-    # ------------------------------------------------------------------
-    def _prior_prefix_texts(self, prior_reports, training=False):
-        """Prior report strings; empty/dropped prefixes use a [HISTORY] stub."""
-        dropout = float(self.args.get('prior_prefix_dropout', 0.0)) if training else 0.0
-        texts = []
-        for value in prior_reports:
-            text = str(value or '').strip()
-            if (not text) or (dropout > 0 and torch.rand(1).item() < dropout):
-                text = '[HISTORY]'
-            texts.append(text)
-        return texts
-
-    def _tokenize_prior_prefix(self, prior_reports, device, training=False):
-        texts = self._prior_prefix_texts(prior_reports, training=training)
-        inputs = self.tokenizer(
-            texts, padding=True, return_tensors='pt', return_token_type_ids=False,
-            max_length=int(self.args.get('prior_prefix_max_length', 150)),
-            truncation=True)
-        return inputs['input_ids'].to(device), inputs['attention_mask'].to(device)
-
-    def build_prefix_decoder_inputs(self, prior_reports, reference_reports, device, training=False):
-        """decoder_input = [BOS] prior [SEP] report_body; prefix labels are masked."""
-        prefix_ids, prefix_mask = self._tokenize_prior_prefix(
-            prior_reports, device, training=training)
-        report_inputs = self.tokenization(reference_reports, device=device,
-                                          max_length=self.args['max_length'])
-        ref_ids, ref_mask = report_inputs['input_ids'], report_inputs['attention_mask']
-        bos_id = self.tokenizer.bos_token_id
-        sep_id = self.tokenizer.sep_token_id
-        pad_id = self.tokenizer.pad_token_id
-        dec_rows, lab_rows = [], []
-        for i in range(ref_ids.size(0)):
-            prefix = prefix_ids[i][prefix_mask[i].bool()]
-            ref = ref_ids[i][ref_mask[i].bool()]
-            # ref = [BOS] body [EOS]; full target = [BOS] prefix [SEP] body [EOS]
-            full = torch.cat([
-                torch.tensor([bos_id], device=device, dtype=torch.long),
-                prefix,
-                torch.tensor([sep_id], device=device, dtype=torch.long),
-                ref[1:],
-            ])
-            dec_rows.append(full[:-1])
-            labels = full[1:].clone()
-            n_prefix = 1 + prefix.size(0) + 1 - 1  # prefix + [SEP] in the shifted labels
-            labels[:n_prefix] = -100
-            lab_rows.append(labels)
-        max_len = max(row.size(0) for row in dec_rows)
-        dec = torch.full((len(dec_rows), max_len), pad_id, dtype=torch.long, device=device)
-        lab = torch.full((len(lab_rows), max_len), -100, dtype=torch.long, device=device)
-        attn = torch.zeros((len(dec_rows), max_len), dtype=torch.long, device=device)
-        for i, (d, l) in enumerate(zip(dec_rows, lab_rows)):
-            dec[i, :d.size(0)] = d
-            lab[i, :l.size(0)] = l
-            attn[i, :d.size(0)] = 1
-        return dec, attn, lab
-
-    def _prefix_generation_inputs(self, prior_reports, device):
-        prefix_ids, prefix_mask = self._tokenize_prior_prefix(
-            prior_reports, device, training=False)
-        bos_id = self.tokenizer.bos_token_id
-        sep_id = self.tokenizer.sep_token_id
-        pad_id = self.tokenizer.pad_token_id
-        rows = []
-        for i in range(prefix_ids.size(0)):
-            prefix = prefix_ids[i][prefix_mask[i].bool()]
-            rows.append(torch.cat([
-                torch.tensor([bos_id], device=device, dtype=torch.long),
-                prefix,
-                torch.tensor([sep_id], device=device, dtype=torch.long),
-            ]))
-        max_len = max(row.size(0) for row in rows)
-        dec = torch.full((len(rows), max_len), pad_id, dtype=torch.long, device=device)
-        attn = torch.zeros((len(rows), max_len), dtype=torch.long, device=device)
-        for i, row in enumerate(rows):
-            dec[i, :row.size(0)] = row
-            attn[i, :row.size(0)] = 1
-        return dec, attn
-
-    def generate(self, encoder_outputs, prior_reports=None):
+    def generate(self, encoder_outputs):
         """
         Autoregressive generate a prediction.
 
@@ -1284,23 +1194,9 @@ class TrainLanguageModel(pl.LightningModule):
         Returns:
             Indices of the tokens for the predicted sequence.
         """
-        gen_kwargs = {}
-        max_length = self.args['max_length']
-        if (self.args.get('prior_report_mode') == 'prefix'
-                and prior_reports is not None):
-            decoder_input_ids, decoder_attention_mask = self._prefix_generation_inputs(
-                prior_reports, encoder_outputs.last_hidden_state.device)
-            gen_kwargs = {
-                'decoder_input_ids': decoder_input_ids,
-                'decoder_attention_mask': decoder_attention_mask,
-            }
-            # max_length is the *total* length in HF generate; the prefix already
-            # consumes part of it.  Ask for the same number of new tokens instead.
-            max_length = None
 
-        length_kwargs = ({'max_new_tokens': self.args['max_length']}
-                         if max_length is None else {'max_length': max_length})
         outputs = self.text_decoder.encoder_decoder.generate(
+            max_length=self.args['max_length'],
             bos_token_id=self.tokenizer.bos_token_id,
             eos_token_id=self.tokenizer.eos_token_id,
             pad_token_id=self.tokenizer.pad_token_id,
@@ -1308,8 +1204,888 @@ class TrainLanguageModel(pl.LightningModule):
             return_dict_in_generate=True,
             use_cache=True,
             encoder_outputs=encoder_outputs,
-            **length_kwargs,
-            **gen_kwargs,
+        )
+
+        return outputs['sequences']
+
+    def training_step(self, batch, batch_idx):
+        """
+        https://lightning.ai/docs/pytorch/stable/common/lightning_module.html#training-step
+        """
+        # Inference:
+        image_ids, patient_ids, reports = batch['image_ids'], batch['patient_ids'], batch['report']
+        current_study, prior_study, context = batch['current_study'], batch['prior_study'], batch['clinical_context']
+        reference_reports = batch['reference_report']
+        loss_dict = self(current_study, reports, reference_reports, patient_ids, context, prior_study, mode='train')
+
+        self.log_dict({f'train_step_{k}': v for k, v in loss_dict.items()}, on_step=True, on_epoch=False,
+                      batch_size=len(reports), prog_bar=True, sync_dist=True)
+        if batch_idx % self.args['print_step'] == 0 or batch_idx + 1 == self.trainer.num_training_batches:
+            cur_loss_item = ''
+            with torch.no_grad():
+                cur_loss_item += ', '.join([f"{k} = {round(v.detach().cpu().item(), 2)}" for k, v in loss_dict.items()])
+            self.log_once(
+                f"Epoch {self.current_epoch}, training step {batch_idx}/{self.trainer.num_training_batches}, "
+                f"{cur_loss_item}, lr: {self.optimizers().param_groups[0]['lr']}")
+
+        # update loss through mean_metric
+        for key, loss in loss_dict.items():
+            self.train_loss_metric[f"{key}"].update(loss.detach())
+        # Update and log scores for each validation metric:
+        return loss_dict['loss']
+
+    def validation_step(self, batch, batch_idx):
+        """
+        https://lightning.ai/docs/pytorch/stable/common/lightning_module.html#validation-step
+        """
+        image_ids, patient_ids, reports = batch['image_ids'], batch['patient_ids'], batch['report']
+        current_study, prior_study, context = batch['current_study'], batch['prior_study'], batch['clinical_context']
+        reference_reports = batch['reference_report']
+        loss_dict = self(current_study, reports, reference_reports, patient_ids, context, prior_study, mode='val')
+
+        # Logging:
+        self.log_dict({f'val_step_{k}': v for k, v in loss_dict.items()}, on_epoch=False, on_step=True,
+                      batch_size=len(reports), prog_bar=False, sync_dist=True)
+
+        if batch_idx % self.args['print_step'] == 0 or batch_idx + 1 == self.trainer.num_val_batches[0]:
+            cur_loss_item = ''
+            with torch.no_grad():
+                cur_loss_item += ', '.join([f"{k} = {round(v.detach().item(), 2)}" for k, v in loss_dict.items()])
+            self.log_once(
+                f"Epoch {self.current_epoch}, validation step {batch_idx}/{self.trainer.num_val_batches[0]}, "
+                f"{cur_loss_item}, lr: {self.optimizers().param_groups[0]['lr']}")
+
+        for key, loss in loss_dict.items():
+            self.val_loss_metric[f"{key}"].update(loss)
+
+    def test_step(self, batch, batch_idx):
+        """
+        https://lightning.ai/docs/pytorch/stable/common/lightning_module.html#test-step
+        """
+        image_ids, patient_ids, reports = batch['image_ids'], batch['patient_ids'], batch['report']
+        current_study, prior_study, context = batch['current_study'], batch['prior_study'], batch['clinical_context']
+        reference_reports = batch['reference_report']
+        loss_dict = self(current_study, reports, reference_reports, patient_ids, context, prior_study, mode='test')
+
+        # Logging:
+        self.log_dict({f'test_step_{k}': v for k, v in loss_dict.items()}, on_epoch=False, on_step=True,
+                      batch_size=len(reports), prog_bar=True, sync_dist=True)
+        if batch_idx % self.args['print_step'] == 0 or batch_idx + 1 == self.trainer.num_test_batches[0]:
+            cur_loss_item = ''
+            with torch.no_grad():
+                cur_loss_item += ', '.join([f"{k} = {round(v.detach().item(), 2)}" for k, v in loss_dict.items()])
+            self.log_once(f"Epoch {self.current_epoch}, testing step {batch_idx}/{self.trainer.num_test_batches[0]}, "
+                          f"{cur_loss_item}")
+        for key, loss in loss_dict.items():
+            if f"{key}" in self.test_loss_metric:
+                self.test_loss_metric[f"{key}"].update(loss)
+
+    def on_train_epoch_end(self):
+        cur_all_loss = {}
+        for key, metric in self.train_loss_metric.items():
+            avg_metric = metric.compute()
+            metric.reset()
+            cur_all_loss[key] = avg_metric
+        self.log_dict({f'train_epoch_{k}': v for k, v in cur_all_loss.items()}, on_epoch=True,
+                      on_step=False, prog_bar=False)
+
+        cur_loss_item = ', '.join([f"{k} = {round(v.item(), 2)}" for k, v in cur_all_loss.items()])
+        self.log_once(
+            f"Epoch {self.current_epoch}, Training is over, "
+            f"{cur_loss_item}, lr: {self.optimizers().param_groups[0]['lr']}"
+            "\n###############################################################"
+        )
+
+    def on_validation_epoch_end(self):
+        """
+        https://lightning.ai/docs/pytorch/stable/common/lightning_module.html#on-validation-epoch-end
+        """
+        cur_all_loss = {}
+        for key, metric in self.val_loss_metric.items():
+            avg_metric = metric.compute()
+            metric.reset()
+            cur_all_loss[key] = avg_metric
+        self.log_dict({f'val_epoch_{k}': v for k, v in cur_all_loss.items()}, on_epoch=True, on_step=False,
+                      prog_bar=False)
+
+        if cur_all_loss['loss'] < self.val_min_losses["loss"]:
+            self.val_min_losses = {**cur_all_loss, "epoch": self.current_epoch}
+
+        cur_loss_item = ', '.join([f"{k} = {round(v.item(), 2)}" for k, v in cur_all_loss.items()])
+        best_loss_item = ', '.join([f"{k} = {v}" for k, v in self.val_min_losses.items()])
+        self.log_once(
+            "###############################################################\n"
+            f"Epoch {self.current_epoch}, Validation is over, current val loss:"
+            f"{cur_loss_item}, lr: {self.optimizers().param_groups[0]['lr']}\n"
+            f"best validation loss: {best_loss_item}\n"
+        )
+
+    def on_test_epoch_end(self):
+        """
+        https://lightning.ai/docs/pytorch/stable/common/lightning_module.html#on-test-epoch-end
+        """
+        cur_all_loss = {}
+        for key, metric in self.test_loss_metric.items():
+            avg_metric = metric.compute()
+            metric.reset()
+            cur_all_loss[key] = avg_metric
+        self.log_dict({f'test_epoch_{k}': v for k, v in cur_all_loss.items()}, on_epoch=True, on_step=False,
+                      prog_bar=False)
+
+        cur_loss_item = ', '.join([f"{k} = {round(v.item(), 2)}" for k, v in cur_all_loss.items()])
+        self.log_once(
+            "###############################################################\n"
+
+            f"Epoch {self.current_epoch}, test is over, current loss:"
+            f"{cur_loss_item}\n"
+        )
+
+
+class ChangeEncoder(nn.Module):
+    """Cross-view stable/change decomposition for prior-aware decoding.
+
+    Current and prior patch features are aligned with cross-attention. The
+    aligned pair is split into a stable stream and a change stream
+    (difference + absolute difference + elementwise product). A small set of
+    learnable queries compresses each stream into change latents.
+    """
+
+    def __init__(self, dim, num_latents=64, num_heads=8, dropout=0.0):
+        super().__init__()
+        self.align = nn.MultiheadAttention(dim, num_heads, batch_first=True, dropout=dropout)
+        self.align_norm = nn.LayerNorm(dim)
+
+        self.stable = nn.Sequential(
+            nn.Linear(2 * dim, dim), nn.GELU(), nn.Linear(dim, dim)
+        )
+        self.change = nn.Sequential(
+            nn.Linear(3 * dim, dim), nn.GELU(), nn.Linear(dim, dim)
+        )
+        self.stable_norm = nn.LayerNorm(dim)
+        self.change_norm = nn.LayerNorm(dim)
+
+        self.queries = nn.Parameter(torch.randn(num_latents, dim) * 0.02)
+        self.cross = nn.MultiheadAttention(dim, num_heads, batch_first=True, dropout=dropout)
+        self.out_norm = nn.LayerNorm(dim)
+        self.ff = nn.Sequential(nn.Linear(dim, 4 * dim), nn.GELU(), nn.Linear(4 * dim, dim))
+        self.ff_norm = nn.LayerNorm(dim)
+
+    def forward(self, current, prior):
+        # current, prior: (P, N, D)
+        aligned_prior, _ = self.align(current, prior, prior, need_weights=False)
+        current = self.align_norm(current + aligned_prior)
+
+        stable = self.stable_norm(self.stable(torch.cat([current, aligned_prior], dim=-1)))
+        diff = current - aligned_prior
+        change = self.change_norm(
+            self.change(torch.cat([diff, diff.abs(), current * aligned_prior], dim=-1))
+        )
+
+        q = self.queries.unsqueeze(0).expand(current.shape[0], -1, -1)
+        stable_latents, _ = self.cross(q, stable, stable, need_weights=False)
+        change_latents, _ = self.cross(q, change, change, need_weights=False)
+        stable_latents = self.out_norm(stable_latents + q)
+        change_latents = self.out_norm(change_latents + q)
+        stable_latents = self.ff_norm(stable_latents + self.ff(stable_latents))
+        change_latents = self.ff_norm(change_latents + self.ff(change_latents))
+        return stable_latents, change_latents
+
+
+class TrainLanguageModel(pl.LightningModule):
+    def __init__(
+            self,
+            args: Dict,
+            tokenizer: GPT2TokenizerFast,
+            logger,
+            **kwargs,
+    ):
+        super().__init__()
+        self.args = args
+        self.tokenizer = tokenizer
+        self.mylog = logger
+        self.train_set = None
+        self.val_set = None
+        self.test_set = None
+
+        self.val_best_scores = {
+            "best_epoch": -1,
+            "best_monitor_metric": -1.0,
+        }
+
+        self.train_loss_metric = torchmetrics.MeanMetric()
+        self.val_coco_metrics = COCOCaptionMetrics(metrics=["bleu", "cider", "rouge", "meteor"])
+        self.test_coco_metrics = COCOCaptionMetrics(metrics=["bleu", "cider", "rouge", "meteor"], save=False)
+
+        self.val_f1chexbert_metrics = F1CheXbertMetrics(
+            chexbert_path=args['chexbert_path'],
+            model_path=args['bert_path'],
+            mbatch_size=16,
+            exp_dir=args['project_name'],
+        )
+        self.test_f1chexbert_metrics = F1CheXbertMetrics(
+            chexbert_path=args['chexbert_path'],
+            model_path=args['bert_path'],
+            mbatch_size=16,
+            exp_dir=args['project_name'],
+        )
+        # Radgraph metrics:
+        self.val_radgraph_metrics = RadGraphMetrics(
+            radgraph_path=self.args['radgraph_path'],
+            mbatch_size=16,
+            exp_dir=args['project_name'],
+        )
+        self.test_radgraph_metrics = RadGraphMetrics(
+            radgraph_path=self.args['radgraph_path'],
+            mbatch_size=16,
+            exp_dir=args['project_name'],
+        )
+        # Report logging:
+        self.val_report_logger = ReportLogger(exp_dir=args['project_name'], split='val_reports')
+        self.test_report_logger = ReportLogger(exp_dir=args['project_name'], split='test_reports')
+
+        # Image Encoder (frozen):
+        self.image_processor = AutoImageProcessor.from_pretrained(args['rad_dino_path'])
+        self.image_encoder = AutoModel.from_pretrained(args['rad_dino_path'])
+        self.image_encoder.config.output_hidden_states = True
+        image_dim = self.image_encoder.config.hidden_size
+        image_num_layers = self.image_encoder.config.num_hidden_layers
+        self.freeze_parameters(self.image_encoder)
+
+        # attention-enhanced fusion network from multi-layer hidden states
+        self.layer_fusion = LayerwiseFusion(channel=image_num_layers)
+
+        # Text Encoder to encode context data
+        self.text_encoder = self.build_text_encoder()
+        text_dim = self.text_encoder.config.hidden_size
+        self.text_encoder.train()
+        for param in self.text_encoder.parameters():
+            param.requires_grad = True
+
+        # projection head for each encoder (training)
+        self.image_projection = VisualProjectionHead(image_dim, args['hidden_size'] // 2, args['hidden_size'])
+        self.text_projection = ProjectionHead(text_dim, args['hidden_size'] // 2, args['hidden_size'])
+
+        # vp_pos_embed for view_position (frozen these parameters in stage 2)
+        self.vp2id = json.load(open(args['view_position_dict']))
+        self.vp_pos_embed = nn.Parameter(torch.randn(len(self.vp2id), 1, image_dim), requires_grad=False)
+        # temp_pos_embed for temporal information
+        self.temp_pos_embed = nn.Parameter(torch.randn(2, 1, args['hidden_size']), requires_grad=False)
+        # define temperature hyper-parameter
+        self.logit_scale = nn.Parameter(torch.ones([]) * np.log(1 / 0.07), requires_grad=False)
+        self.layer_norm = nn.LayerNorm(args['hidden_size'])
+        self.layer_norm_fusion = nn.LayerNorm(args['hidden_size'])  # LN low-level and high-level visual features
+
+        # temporal_fusion module
+        self.temporal_fusion = TemporalFusion(args['hidden_size'], args['temporal_fusion_num_blocks'],
+                                              heads=args['num_heads'], dim_head=args['hidden_size'] // 4,
+                                              mlp_dim=args['hidden_size'])
+
+        # fusion high-level visual features, low-high-level visual features, knowledge
+        self.perceiver = Perceiver(
+            byte_dim=args['hidden_size'],  # byte array dimension
+            depth=args['perceiver_num_blocks'],
+            # depth of net. depth * (cross attention -> self_per_cross_attn * self attention)
+            num_latents=args['num_latents'],  # number of latents
+            latent_dim=args['hidden_size'],  # latent dimension
+            cross_heads=8,  # number of heads for cross attention. paper said 1
+            latent_heads=8,  # number of heads for latent self attention, 8
+            cross_dim_head=64,  # number of dimensions per cross attention head
+            latent_dim_head=64,  # number of dimensions per latent self attention head
+            attn_dropout=0.,
+            ff_dropout=0.,
+            weight_tie_layers=False,  # whether to weight tie layers (optional, as indicated in the diagram)
+            self_per_cross_attn=1  # number of self attention blocks per cross attention
+        )
+
+        # Stage 2 change-aware decoding (optional, for the interval-change branch).
+        self.use_ccst = args.get('use_ccst', False)
+        self.use_change_branch = args.get('use_change_branch', False) or self.use_ccst
+        if self.use_change_branch:
+            self.change_encoder = ChangeEncoder(
+                dim=args['hidden_size'],
+                num_latents=args.get('change_num_latents', 64),
+                num_heads=args.get('change_num_heads', 8),
+            )
+            self.change_gate = nn.Sequential(
+                nn.Linear(2 * args['hidden_size'], args['hidden_size']),
+                nn.GELU(),
+                nn.Linear(args['hidden_size'], 1),
+            )
+            self.change_head = nn.Sequential(
+                nn.LayerNorm(args['hidden_size']),
+                nn.Linear(args['hidden_size'], NUM_CHANGE_TARGETS * 3),
+            )
+            self.no_prior_change = nn.Parameter(
+                torch.randn(1, args.get('change_num_latents', 64), args['hidden_size']) * 0.02
+            )
+
+        # CCST: counterfactual clinical state transition learning.
+        if self.use_ccst:
+            hidden = args['hidden_size']
+            self.current_state_head = nn.Sequential(
+                nn.LayerNorm(4 * hidden),
+                nn.Linear(4 * hidden, hidden),
+                nn.GELU(),
+                nn.Linear(hidden, NUM_CHANGE_TARGETS),
+            )
+            self.prior_state_head = nn.Sequential(
+                nn.LayerNorm(hidden),
+                nn.Linear(hidden, hidden),
+                nn.GELU(),
+                nn.Linear(hidden, NUM_CHANGE_TARGETS),
+            )
+            self.transition_head = nn.Sequential(
+                nn.LayerNorm(2 * hidden + 2 * NUM_CHANGE_TARGETS),
+                nn.Linear(2 * hidden + 2 * NUM_CHANGE_TARGETS, hidden),
+                nn.GELU(),
+                nn.Linear(hidden, NUM_CHANGE_TARGETS * 3),
+            )
+            self.current_state_embed = nn.Sequential(
+                nn.Linear(NUM_CHANGE_TARGETS, hidden),
+                nn.GELU(),
+                nn.Linear(hidden, hidden),
+            )
+            self.change_state_embed = nn.Sequential(
+                nn.Linear(NUM_CHANGE_TARGETS * 3, hidden),
+                nn.GELU(),
+                nn.Linear(hidden, hidden),
+            )
+
+        self.text_decoder = self.build_text_decoder()
+
+    def build_text_encoder(self):
+        enc_config = AutoConfig.from_pretrained(self.args['cxr_bert_path'], trust_remote_code=True)
+        enc_config.vocab_size = len(self.tokenizer)
+        enc_config.eos_token_id = self.tokenizer.eos_token_id
+        enc_config.bos_token_id = self.tokenizer.bos_token_id
+        enc_config.pad_token_id = self.tokenizer.pad_token_id
+        enc_config.num_hidden_layers = self.args['text_encoder_num_blocks']
+        enc_config.max_length = 200
+        return AutoModel.from_pretrained(
+            self.args['cxr_bert_path'],
+            config=enc_config,
+            ignore_mismatched_sizes=True,
+            trust_remote_code=True)
+
+    def build_text_decoder(self):
+        config = transformers.GPT2Config.from_pretrained(self.args['distilgpt2_path'])
+        config.add_cross_attention = True
+        config.is_decoder = True
+        config.vocab_size = len(self.tokenizer)
+        decoder = transformers.GPT2LMHeadModel(config=config)
+        # Resize GPT2 embedding to include padding and beginning of sentence token:
+        decoder.resize_token_embeddings(len(self.tokenizer))
+
+        class DummyEncoder:
+            main_input_name = 'dummy'
+
+            class DummyConfig(PretrainedConfig):
+                model_type = 'bert'
+
+            config = DummyConfig()
+
+            def __init__(self, hidden_size):
+                self.config.hidden_size = hidden_size
+
+            def forward(self, *args, **kwargs):
+                pass
+
+            def get_output_embeddings(cls):
+                return None
+
+        # Use Hugging Face Transformers EncoderDecoderModel to generate conditionally:
+        dummy_encoder = DummyEncoder(hidden_size=decoder.config.hidden_size)
+
+        # To be compatible with previous the framework (and hence, the available checkpoint):
+        class Decoder(nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.encoder_decoder = transformers.EncoderDecoderModel(encoder=dummy_encoder, decoder=decoder)
+
+        return Decoder()
+
+    def freeze_parameters(self, model):
+        for para in model.parameters():
+            para.requires_grad = False
+
+    @rank_zero_only
+    def log_once(self, message):
+        self.mylog.info(message)
+
+    def setup(self, stage=None):
+        if stage == 'fit' or stage is None:
+            # construct train_set and val_set
+            self.train_set = FinetuneDataset(self.args, 'train', self.tokenizer)
+            self.val_set = FinetuneDataset(self.args, self.args.get('val_split', 'test'), self.tokenizer)
+            print(
+                "No. of training & validation examples: {} & {}.".format(
+                    self.train_set.__len__(), self.val_set.__len__()
+                )
+            )
+            self.log_once("No. of training & validation examples: {} & {}.".format(
+                self.train_set.__len__(), self.val_set.__len__()))
+        if stage == "test" or stage is None:  # fit
+            self.test_set = FinetuneDataset(self.args, 'test', self.tokenizer)
+            print("No. of test examples: {}.".format(self.test_set.__len__()))
+            self.log_once("No. of test examples: {}.".format(self.test_set.__len__()))
+
+    def train_dataloader(self):
+        collate_fn = FinetuneCollateFn(self.args, self.image_processor, self.tokenizer.sep_token)
+        return DataLoader(
+            self.train_set,
+            batch_size=self.args['batch_size'],
+            num_workers=self.args['num_workers'],
+            shuffle=True,
+            collate_fn=collate_fn,
+            drop_last=True,
+        )
+
+    def val_dataloader(self):
+        collate_fn = FinetuneCollateFn(self.args, self.image_processor, self.tokenizer.sep_token)
+        return DataLoader(
+            self.val_set,
+            batch_size=self.args['batch_size'],
+            num_workers=self.args['num_workers'],
+            shuffle=False,
+            collate_fn=collate_fn,
+            drop_last=False
+        )
+
+    def test_dataloader(self):
+        collate_fn = FinetuneCollateFn(self.args, self.image_processor, self.tokenizer.sep_token)
+        return DataLoader(
+            self.test_set,
+            batch_size=self.args['batch_size'],
+            num_workers=self.args['num_workers'],
+            shuffle=False,
+            collate_fn=collate_fn,
+            drop_last=False,
+        )
+
+    def configure_optimizers(self):
+        """
+        https://lightning.ai/docs/pytorch/stable/common/lightning_module.html#configure-optimizers
+        """
+        ft_parameters, pt_parameters = [], []
+        for name, param in self.named_parameters():
+            if not param.requires_grad:
+                continue
+            if 'text_decoder' in name or 'change_' in name or 'state_' in name or 'transition_' in name:
+                ft_parameters.append(param)
+            else:
+                pt_parameters.append(param)
+        optimiser = torch.optim.AdamW(
+            [{'params': pt_parameters, 'lr': self.args['pt_lr']},
+             {'params': ft_parameters, 'lr': self.args['ft_lr']}])
+
+        lr_scheduler = ReduceLROnPlateau(optimiser, mode=self.args['monitor_mode'],
+                                         factor=0.1, patience=self.args['patience'])
+        return {
+            "optimizer": optimiser,
+            'lr_scheduler': {
+                'scheduler': lr_scheduler,
+                'monitor': self.args['monitor_metric'],
+                'frequency': 1  # the frequency of check
+            }
+        }
+
+    def tokenization(self, text, device, max_length):
+        inputs = self.tokenizer(text, padding=True, return_tensors='pt', return_token_type_ids=False,
+                                max_length=max_length, truncation=True)
+        inputs['input_ids'] = inputs['input_ids'].to(device)
+        inputs['attention_mask'] = inputs['attention_mask'].to(device)
+        return inputs
+
+    def obtain_reference_reports(self, text):
+        inputs = self.tokenizer(text, padding=True, max_length=self.args['max_length'],
+                                truncation=True, return_tensors='pt')
+        ref_reports = self.tokenizer.batch_decode(inputs['input_ids'], skip_special_tokens=True)
+        # delete illegal characters
+        ref_reports = [re.sub(r'[^\x20-\x7E]', '', report.strip()) for report in ref_reports]
+        return ref_reports
+
+    def obtain_decoder_input_ids(self, inputs):
+        decoder_input_ids = inputs['input_ids']
+        decoder_attention_mask = inputs['attention_mask'][:, :-1]  # string + [eos]
+        label_ids = decoder_input_ids[:, 1:].detach().clone()
+        label_ids[label_ids == self.tokenizer.pad_token_id] = -100
+
+        decoder_input_ids = decoder_input_ids[:, :-1]
+        decoder_input_ids[decoder_input_ids == self.tokenizer.sep_token_id] = self.tokenizer.pad_token_id
+        return decoder_input_ids, decoder_attention_mask, label_ids
+
+    def image_encoder_forward(self, images):
+        with torch.no_grad():
+            outputs = self.image_encoder(images)
+            last_hidden_state = outputs['last_hidden_state']
+            hidden_states = torch.stack(outputs['hidden_states'][1:], dim=1)  # the first token is [cls] token
+        return hidden_states, last_hidden_state
+
+    def obtain_joint_visual_features_forward(self, current_study, prior_study=None):
+        # obtain joint_visual features (joint visual features and spatio-temporal visual features)
+        # ===================image encoder forward==============================
+        hidden_states, last_hidden_state = self.image_encoder_forward(current_study['image'])
+        # ===================combine low-level and high-level visual features ===========
+        # obtain view_position and temporal embedding
+        cur_pos_embed = [self.vp_pos_embed[self.vp2id[vp]].unsqueeze(0) for vp in current_study['view_position']]
+        cur_pos_embed = torch.cat(cur_pos_embed, dim=0)
+        cur_temporal_embed = self.temp_pos_embed[0].repeat(last_hidden_state.shape[0], 1, 1)
+
+        fused_hidden_states = self.layer_fusion(hidden_states)
+        # add view position embeddings
+        fused_hidden_states = cur_pos_embed + fused_hidden_states
+        # image projection
+        fused_hidden_states = self.image_projection(fused_hidden_states)  # joint visual features (ln+head)
+
+        # add temporal position embeddings (current view)
+        fused_hidden_states = self.layer_norm_fusion(fused_hidden_states + cur_temporal_embed)  # (temp+ln)
+        # ===================obtain spatio-temporal visual features =====================
+        # add view position embeddings
+        cur_vis_feat = cur_pos_embed + last_hidden_state
+        # image projection
+        cur_vis_feat = self.image_projection(cur_vis_feat)
+        # add temporal position embeddings
+        cur_vis_feat = cur_vis_feat + cur_temporal_embed
+
+        # fusion prior study using temporal_fusion network
+        spatio_temp_feat = torch.empty_like(cur_vis_feat).to(cur_vis_feat)
+        change_stable = change_change = change_mask = None
+        if prior_study is not None:
+            # fill the spatio_temp_feat using prior scan
+            _, pri_last_hidden_state = self.image_encoder_forward(prior_study['image'])
+            # view position embedding
+            pri_pos_embed = [self.vp_pos_embed[self.vp2id[vp]].unsqueeze(0) for vp in prior_study['view_position']]
+            pri_last_hidden_state = torch.cat(pri_pos_embed, dim=0) + pri_last_hidden_state
+            if self.use_change_branch:
+                has_pri_idx = prior_study['pri_idx']
+                cur_change = cur_pos_embed[has_pri_idx] + last_hidden_state[has_pri_idx]
+                pri_change = pri_last_hidden_state
+                stable_latents, change_latents = self.change_encoder(cur_change, pri_change)
+                batch_size = last_hidden_state.shape[0]
+                change_stable = self.no_prior_change.expand(batch_size, -1, -1).clone()
+                change_change = change_stable.clone()
+                change_stable[has_pri_idx] = stable_latents
+                change_change[has_pri_idx] = change_latents
+                change_mask = torch.zeros(batch_size, dtype=torch.bool, device=last_hidden_state.device)
+                change_mask[has_pri_idx] = True
+            # image projection
+            pri_last_hidden_state = self.image_projection(pri_last_hidden_state)
+            # temporal position embedding
+            pri_temporal_embed = self.temp_pos_embed[1].repeat(pri_last_hidden_state.shape[0], 1, 1)
+            pri_last_hidden_state = pri_temporal_embed + pri_last_hidden_state
+            # temporal image fusion
+            has_pri_idx = prior_study['pri_idx']
+            # temporal_fusion (the first and lasy sublayer have layer-norm)
+            temp_visual_features = self.temporal_fusion(cur_vis_feat[has_pri_idx], pri_last_hidden_state)
+            spatio_temp_feat[has_pri_idx] = temp_visual_features
+
+            # fill the pri_img_embed using the learnable embed
+            no_pri_idx = prior_study['no_pri_idx']
+        else:
+            no_pri_idx = list(range(cur_vis_feat.shape[0]))
+        spatio_temp_feat[no_pri_idx] = self.layer_norm(cur_vis_feat[no_pri_idx])
+        if self.use_change_branch and change_stable is None:
+            batch_size = last_hidden_state.shape[0]
+            change_stable = self.no_prior_change.expand(batch_size, -1, -1)
+            change_change = change_stable
+            change_mask = torch.zeros(batch_size, dtype=torch.bool, device=last_hidden_state.device)
+        return fused_hidden_states, spatio_temp_feat, change_stable, change_change, change_mask
+
+    def obtain_textual_features(self, reports, device, return_attention_mask=False):
+        inputs = self.tokenization(reports, device=device, max_length=self.args['encoder_max_length'])
+        # obtain the text_encoder forward
+        text_embed = self.text_encoder(**inputs)
+        text_embed = self.text_projection(text_embed['last_hidden_state'])  # (b, token_num + 1, 768)
+        if not return_attention_mask:
+            return text_embed
+        else:
+            return text_embed, inputs['attention_mask']
+
+    def forward(self, current_study, context, reference_reports=None, prior_study=None, mode='train',
+                change_labels=None):
+        """
+        https://lightning.ai/docs/pytorch/stable/common/lightning_module.html#forward
+        """
+        # =================== extract uni-modal features =======================
+        # obtain joint visual features and spatio-temporal visual features
+        joint_feat, spatio_temp_feat, change_stable, change_change, change_mask = \
+            self.obtain_joint_visual_features_forward(current_study, prior_study)
+        # obtain context information
+        context_embed = self.obtain_textual_features(context, spatio_temp_feat.device)
+
+        # =============== fusion multimodal information using Perceiver (compact)=============
+        context_latents = self.perceiver(context_embed)
+        spatio_temp_latents = self.perceiver(spatio_temp_feat, latent=context_latents)
+
+        # detail features, context -> global (include prior image) -> fine-grained
+        joint_latents = self.perceiver(joint_feat, latent=spatio_temp_latents)
+
+        encoder_list = [context_latents, spatio_temp_latents, joint_latents]
+        change_logits = None
+        if self.use_change_branch and change_stable is not None:
+            ctx_cls = context_embed.mean(dim=1)
+            img_cls = joint_feat.mean(dim=1)
+            gate = torch.sigmoid(self.change_gate(torch.cat([ctx_cls, img_cls], dim=-1)))
+            if self.args.get('change_context_gate', True):
+                change_latents = gate.unsqueeze(1) * change_change + (1 - gate.unsqueeze(1)) * change_stable
+            else:
+                change_latents = change_change
+            encoder_list.append(change_latents)
+            change_logits = self.change_head(change_latents.mean(dim=1))
+
+        encoder_outputs = torch.cat(encoder_list, dim=1)
+        encoder_outputs = transformers.modeling_outputs.BaseModelOutput(last_hidden_state=encoder_outputs)
+
+        # ===========language modeling loss or generating reports =================
+        if mode == 'train':
+            report_inputs = self.tokenization(reference_reports, device=spatio_temp_feat.device,
+                                              max_length=self.args['max_length'])
+            decoder_input_ids, decoder_attention_mask, labels_ids = self.obtain_decoder_input_ids(report_inputs)
+            outputs = self.text_decoder.encoder_decoder(
+                decoder_input_ids=decoder_input_ids,
+                decoder_attention_mask=decoder_attention_mask,
+                encoder_outputs=encoder_outputs,
+                return_dict=True,
+                labels=labels_ids
+            )
+            loss = outputs['loss']
+            if self.use_change_branch and change_labels is not None and change_logits is not None:
+                if (change_labels != -100).any():
+                    # Flatten to 2-D CE; 3-D CE uses nll_loss2d, which has no
+                    # deterministic CUDA implementation under Trainer(deterministic=True).
+                    logits = change_logits.view(-1, 3)
+                    targets = change_labels.view(-1)
+                    pos_weight = self.args.get('change_pos_weight', 2.0)
+                    weight = torch.tensor([pos_weight, pos_weight, 1.0],
+                                          device=change_logits.device, dtype=logits.dtype)
+                    change_loss = F.cross_entropy(logits, targets, ignore_index=-100, weight=weight)
+                    self._last_change_loss = change_loss.detach()
+                    loss = loss + self.args.get('change_loss_weight', 0.1) * change_loss
+            return loss
+        else:
+            outputs = self.generate(encoder_outputs)
+            generated_reports = self.tokenizer.batch_decode(outputs, skip_special_tokens=True)
+            # delete illegal characters
+            generated_reports = [re.sub(r'[^\x20-\x7E]', '', report.strip()) for report in generated_reports]
+            return generated_reports
+
+    # ------------------------------------------------------------------
+    # CCST: counterfactual clinical state transition learning
+    # ------------------------------------------------------------------
+    def _masked_state_loss(self, logits, labels):
+        valid = labels != -100
+        if not valid.any():
+            return None
+        targets = labels.float()
+        loss = F.binary_cross_entropy_with_logits(logits, targets, reduction="none")
+        return loss[valid].mean()
+
+    def _change_ce_loss(self, logits, labels):
+        valid = labels != -100
+        if not valid.any():
+            return None
+        pos_weight = self.args.get("change_pos_weight", 2.0)
+        weight = torch.tensor([pos_weight, pos_weight, 1.0],
+                              device=logits.device, dtype=logits.dtype)
+        return F.cross_entropy(logits.view(-1, 3), labels.view(-1),
+                               ignore_index=-100, weight=weight)
+
+    def _transition_labels(self, prior_state, current_state):
+        out = torch.full_like(prior_state, -100)
+        valid = (prior_state != -100) & (current_state != -100)
+        new = valid & (prior_state == 0) & (current_state == 1)
+        resolved = valid & (prior_state == 1) & (current_state == 0)
+        stable = valid & (prior_state == current_state)
+        out[new] = 0
+        out[resolved] = 1
+        out[stable] = 2
+        return out
+
+    def _make_cf_prior(self, prior_study):
+        if prior_study is None:
+            return None
+        image = prior_study["image"]
+        if image.shape[0] < 2:
+            return None
+        cf = dict(prior_study)
+        cf["image"] = torch.roll(image, shifts=1, dims=0)
+        view_positions = list(prior_study["view_position"])
+        cf["view_position"] = view_positions[1:] + view_positions[:1]
+        return cf
+
+    def ccst_encode(self, current_study, context, prior_study=None):
+        joint_feat, spatio_temp_feat, change_stable, change_change, change_mask = \
+            self.obtain_joint_visual_features_forward(current_study, prior_study)
+        context_embed = self.obtain_textual_features(context, spatio_temp_feat.device)
+
+        context_latents = self.perceiver(context_embed)
+        spatio_temp_latents = self.perceiver(spatio_temp_feat, latent=context_latents)
+        joint_latents = self.perceiver(joint_feat, latent=spatio_temp_latents)
+
+        ctx = context_embed.mean(dim=1)
+        if change_stable is not None:
+            gate = torch.sigmoid(self.change_gate(torch.cat([ctx, joint_feat.mean(dim=1)], dim=-1)))
+            if self.args.get("change_context_gate", True):
+                change_latents = gate.unsqueeze(1) * change_change + (1 - gate.unsqueeze(1)) * change_stable
+            else:
+                change_latents = change_change
+        else:
+            change_latents = None
+
+        if change_latents is not None:
+            fused = torch.cat([
+                ctx,
+                spatio_temp_latents.mean(dim=1),
+                joint_latents.mean(dim=1),
+                change_latents.mean(dim=1),
+            ], dim=-1)
+        else:
+            fused = torch.cat([
+                ctx,
+                spatio_temp_latents.mean(dim=1),
+                joint_latents.mean(dim=1),
+                torch.zeros_like(ctx),
+            ], dim=-1)
+        current_logits = self.current_state_head(fused)
+
+        if change_stable is not None:
+            prior_logits = self.prior_state_head(change_stable.mean(dim=1))
+        else:
+            prior_logits = self.prior_state_head(torch.zeros_like(ctx))
+        current_probs = torch.sigmoid(current_logits)
+        prior_probs = torch.sigmoid(prior_logits)
+
+        if change_latents is not None:
+            transition_input = torch.cat([
+                change_latents.mean(dim=1), current_probs, prior_probs, ctx
+            ], dim=-1)
+        else:
+            transition_input = torch.cat([
+                torch.zeros_like(ctx), current_probs, prior_probs, ctx
+            ], dim=-1)
+        change_logits = self.transition_head(transition_input)
+        change_probs = torch.softmax(
+            change_logits.view(-1, NUM_CHANGE_TARGETS, 3), dim=-1
+        ).view(change_logits.shape)
+
+        current_token = self.current_state_embed(current_probs).unsqueeze(1)
+        change_token = self.change_state_embed(change_probs).unsqueeze(1)
+
+        encoder_list = [context_latents, spatio_temp_latents, joint_latents]
+        if change_latents is not None:
+            encoder_list.append(change_latents)
+        encoder_list.extend([current_token, change_token])
+        encoder_outputs = transformers.modeling_outputs.BaseModelOutput(
+            last_hidden_state=torch.cat(encoder_list, dim=1)
+        )
+        return encoder_outputs, {
+            "current_logits": current_logits,
+            "prior_logits": prior_logits,
+            "change_logits": change_logits,
+            "change_latents": change_latents,
+        }
+
+    def ccst_lm_loss(self, encoder_outputs, reference_reports):
+        device = encoder_outputs.last_hidden_state.device
+        report_inputs = self.tokenization(reference_reports, device=device,
+                                          max_length=self.args["max_length"])
+        decoder_input_ids, decoder_attention_mask, labels_ids = self.obtain_decoder_input_ids(report_inputs)
+        outputs = self.text_decoder.encoder_decoder(
+            decoder_input_ids=decoder_input_ids,
+            decoder_attention_mask=decoder_attention_mask,
+            encoder_outputs=encoder_outputs,
+            return_dict=True,
+            labels=labels_ids,
+        )
+        return outputs["loss"]
+
+    def ccst_training_step(self, batch):
+        image_ids, reference_reports = batch["image_ids"], batch["reference_report"]
+        current_study = batch["current_study"]
+        prior_study = batch["prior_study"]
+        context = batch["clinical_context"]
+        change_labels = batch.get("change_labels")
+        current_state_labels = batch.get("current_state_labels")
+        prior_state_labels = batch.get("prior_state_labels")
+
+        encoder_outputs, aux = self.ccst_encode(current_study, context, prior_study)
+        loss = self.ccst_lm_loss(encoder_outputs, reference_reports)
+
+        components = {"lm": loss.detach()}
+        if current_state_labels is not None:
+            state_loss = self._masked_state_loss(aux["current_logits"], current_state_labels)
+            if state_loss is not None:
+                loss = loss + self.args.get("ccst_state_loss_weight", 0.1) * state_loss
+                components["state_cur"] = state_loss.detach()
+        if prior_state_labels is not None:
+            prior_loss = self._masked_state_loss(aux["prior_logits"], prior_state_labels)
+            if prior_loss is not None:
+                loss = loss + self.args.get("ccst_state_loss_weight", 0.1) * prior_loss
+                components["state_prior"] = prior_loss.detach()
+        if change_labels is not None:
+            change_loss = self._change_ce_loss(aux["change_logits"], change_labels)
+            if change_loss is not None:
+                loss = loss + self.args.get("ccst_change_loss_weight", 0.1) * change_loss
+                components["change"] = change_loss.detach()
+
+        use_cf = self.args.get("ccst_cf", True)
+        if use_cf and prior_study is not None and current_state_labels is not None \
+                and prior_state_labels is not None:
+            cf_prior = self._make_cf_prior(prior_study)
+            if cf_prior is not None:
+                _, cf_aux = self.ccst_encode(current_study, context, cf_prior)
+                pri_idx = prior_study["pri_idx"]
+                cf_prior_labels = prior_state_labels.clone()
+                cf_prior_labels[pri_idx] = torch.roll(prior_state_labels[pri_idx], shifts=1, dims=0)
+                cf_change_labels = self._transition_labels(cf_prior_labels, current_state_labels)
+
+                cf_inv = F.mse_loss(
+                    torch.sigmoid(aux["current_logits"]),
+                    torch.sigmoid(cf_aux["current_logits"]),
+                )
+                loss = loss + self.args.get("ccst_cf_inv_weight", 0.1) * cf_inv
+                components["cf_inv"] = cf_inv.detach()
+
+                cf_change_loss = self._change_ce_loss(cf_aux["change_logits"], cf_change_labels)
+                if cf_change_loss is not None:
+                    loss = loss + self.args.get("ccst_cf_change_weight", 0.1) * cf_change_loss
+                    components["cf_change"] = cf_change_loss.detach()
+
+                cf_prior_loss = self._masked_state_loss(cf_aux["prior_logits"], cf_prior_labels)
+                if cf_prior_loss is not None:
+                    loss = loss + self.args.get("ccst_state_loss_weight", 0.1) * cf_prior_loss
+                    components["cf_state_prior"] = cf_prior_loss.detach()
+
+        self._last_ccst_losses = components
+        return loss
+
+    def ccst_generate(self, current_study, context, prior_study=None):
+        encoder_outputs, _ = self.ccst_encode(current_study, context, prior_study)
+        outputs = self.generate(encoder_outputs)
+        generated_reports = self.tokenizer.batch_decode(outputs, skip_special_tokens=True)
+        return [re.sub(r"[^\x20-\x7E]", "", report.strip()) for report in generated_reports]
+
+    def generate(self, encoder_outputs):
+        """
+        Autoregressive generate a prediction.
+
+        Argument/s:
+            num_beams - number of considered beams for the search (one beam is a greedy search).
+            images - images for the encoder.
+
+        Returns:
+            Indices of the tokens for the predicted sequence.
+        """
+
+        outputs = self.text_decoder.encoder_decoder.generate(
+            max_length=self.args['max_length'],
+            bos_token_id=self.tokenizer.bos_token_id,
+            eos_token_id=self.tokenizer.eos_token_id,
+            pad_token_id=self.tokenizer.pad_token_id,
+            num_beams=self.args['num_beams'],
+            return_dict_in_generate=True,
+            use_cache=True,
+            encoder_outputs=encoder_outputs,
         )
 
         return outputs['sequences']
@@ -1326,8 +2102,7 @@ class TrainLanguageModel(pl.LightningModule):
             loss = self.ccst_training_step(batch)
         else:
             loss = self(current_study, context, reference_reports, prior_study, mode='train',
-                        change_labels=batch.get('change_labels'),
-                        prior_reports=batch.get('prior_reports'))
+                        change_labels=batch.get('change_labels'))
 
         self.log("train_loss", loss, on_step=True, on_epoch=False, prog_bar=True, sync_dist=True)
         if getattr(self, '_last_change_loss', None) is not None:
@@ -1360,8 +2135,7 @@ class TrainLanguageModel(pl.LightningModule):
         if self.use_ccst:
             generated_reports = self.ccst_generate(current_study, context, prior_study)
         else:
-            generated_reports = self(current_study, context, prior_study=prior_study, mode='val',
-                                     prior_reports=batch.get('prior_reports'))
+            generated_reports = self(current_study, context, prior_study=prior_study, mode='val')
 
         generated_reports = [text if len(text) > 0 else "..." for text in generated_reports]
         reference_reports = self.obtain_reference_reports(reference_reports)  # remove special tokens
@@ -1387,8 +2161,7 @@ class TrainLanguageModel(pl.LightningModule):
         if self.use_ccst:
             generated_reports = self.ccst_generate(current_study, context, prior_study)
         else:
-            generated_reports = self(current_study, context, prior_study=prior_study, mode='test',
-                                     prior_reports=batch.get('prior_reports'))
+            generated_reports = self(current_study, context, prior_study=prior_study, mode='test')
 
         generated_reports = [text if len(text) > 0 else "..." for text in generated_reports]
         reference_reports = self.obtain_reference_reports(reference_reports)  # remove special tokens

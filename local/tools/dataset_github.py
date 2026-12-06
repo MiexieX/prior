@@ -129,14 +129,6 @@ class FinetuneDataset(Dataset):  # finetune and inference phase
         if change_label_path:
             with open(change_label_path, 'r') as f:
                 self.change_label_map = json.load(f).get(split, {})
-        # Optional prior report text (CFRR copy-forward).  Keyed by the sample
-        # id f'{subject}_{study}_{dicom}'.  Default off; DCVR/RAC runs are
-        # unchanged when this path is not passed.
-        self.prior_report_map = {}
-        prior_report_path = args.get('prior_report_path')
-        if prior_report_path:
-            with open(prior_report_path, 'r') as f:
-                self.prior_report_map = json.load(f)
         self.examples = []
         for item in ann:
             if len(item['findings_factual_serialization']) == 0:
@@ -154,7 +146,6 @@ class FinetuneDataset(Dataset):  # finetune and inference phase
                 'knowledge': {
                     'indication': '[INDICATION] ' + indication,
                     'history': '[HISTORY] ' + history,
-                    'prior_report': self.prior_report_map.get(sample_id, ''),
                 },
                 'change_labels': self.change_label_map.get(sample_id),
             })
@@ -175,14 +166,13 @@ class FinetuneCollateFn:
         self.processor = processor
         self.args = args
         self.sep_token = sep_token
-        self.prior_report_mode = args.get('prior_report_mode', 'context')
 
     def __call__(self, data):
         b_ids, b_cur_imgs, b_ref_reports, b_pri_imgs, b_knowledge, b_change_labels = zip(*data)
         cur_images, pri_images = [], []
         cur_view_position, pri_view_position, has_pri_idx, no_pri_idx = [], [], [], []
         image_ids, reference_reports = [], []
-        contexts, prior_reports = [], []
+        contexts = []
         has_change_labels = False
         has_state_labels = False
         change_labels = torch.full((len(b_ids), 13), -100, dtype=torch.long)
@@ -205,13 +195,6 @@ class FinetuneCollateFn:
                         dtype=torch.long)
             # obtain the clinical context (indication + [SEP] + history)
             cur_context = knowledge['indication'].strip() + f' {self.sep_token} ' + knowledge['history']
-            # Optional prior report draft (CFRR).  Reuse the existing
-            # [HISTORY] special token so the text-encoder vocabulary and
-            # checkpoint shapes stay unchanged.
-            prior_report = str(knowledge.get('prior_report') or '').strip()
-            prior_reports.append(prior_report)
-            if prior_report and self.prior_report_mode == 'context':
-                cur_context += f' {self.sep_token} [HISTORY] PRIOR REPORT: ' + prior_report
             contexts.append(cur_context)
             # obtain radiology reports (findings section)
             reference_reports.append(ref_report)
@@ -257,7 +240,6 @@ class FinetuneCollateFn:
                 'view_position': cur_view_position,
             },
             'clinical_context': contexts,
-            'prior_reports': prior_reports,
             'prior_study': prior_study,
             'change_labels': change_labels if has_change_labels else None,
             'current_state_labels': current_state_labels if has_state_labels else None,

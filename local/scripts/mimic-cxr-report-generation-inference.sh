@@ -14,18 +14,8 @@ USE_CHANGE_BRANCH="${USE_CHANGE_BRANCH:-no}"
 CHANGE_CONTEXT_GATE="${CHANGE_CONTEXT_GATE:-yes}"
 CHANGE_NUM_LATENTS="${CHANGE_NUM_LATENTS:-64}"
 USE_CCST="${USE_CCST:-no}"
-PRIOR_REPORT_PATH="${PRIOR_REPORT_PATH:-}"
-PRIOR_REPORT_MODE="${PRIOR_REPORT_MODE:-context}"
-PRIOR_PREFIX_MAX_LENGTH="${PRIOR_PREFIX_MAX_LENGTH:-150}"
 
 setup_run_log mimic_cxr report-generation-gpt2 inference
-
-PRIOR_ARGS=()
-if [ -n "$PRIOR_REPORT_PATH" ]; then
-  PRIOR_ARGS=(--prior_report_path "$PRIOR_REPORT_PATH"
-              --prior_report_mode "$PRIOR_REPORT_MODE"
-              --prior_prefix_max_length "$PRIOR_PREFIX_MAX_LENGTH")
-fi
 
 python "$ROOT/local/main_github.py" \
   --data_name "mimic_cxr" \
@@ -43,7 +33,6 @@ python "$ROOT/local/main_github.py" \
   --num_workers "$NUM_WORKERS" \
   --is_save_checkpoint "no" \
   --test_ckpt_path "$TEST_CKPT" \
-  "${PRIOR_ARGS[@]}" \
   --use_change_branch "$USE_CHANGE_BRANCH" \
   --change_context_gate "$CHANGE_CONTEXT_GATE" \
   --change_num_latents "$CHANGE_NUM_LATENTS" \
