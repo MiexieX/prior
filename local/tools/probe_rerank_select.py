@@ -33,6 +33,8 @@ def parse_args():
     p.add_argument("--ann_path", default="/tmp/change_pilot/pilot_ann.json")
     p.add_argument("--label_path", default="/tmp/change_pilot/pilot_change_labels.json")
     p.add_argument("--cache_dir", default="/tmp/change_pilot/probe_cache")
+    p.add_argument("--pcur_npz", default=None,
+                   help="optional npz with ids + p to override current-state scores")
     p.add_argument("--cache_split", default="test")
     p.add_argument("--labels_key", default="test")
     p.add_argument("--probe_dir", default="/tmp/change_pilot/probe_verify")
@@ -90,6 +92,13 @@ def main():
 
     f_cur = (cache["f_cur"] - scaler["cur_mean"]) / scaler["cur_std"]
     p_cur = cpv.predict_state(models["current"], f_cur.astype(np.float32))
+    if getattr(args, "pcur_npz", None):
+        ext = np.load(args.pcur_npz, allow_pickle=True)
+        ext_map = {str(sid): k for k, sid in enumerate(ext["ids"])}
+        p_cur = np.stack([
+            ext["p"][ext_map[sid]] if str(sid) in ext_map else p_cur[i]
+            for i, sid in enumerate(cache["ids"])])
+        print(f"overrode p_cur from {args.pcur_npz}", flush=True)
     f_pri = (cache["f_pri"] - scaler["pri_mean"]) / scaler["pri_std"]
     if args.transition == "analytic":
         p_pri = cpv.predict_state(models["prior"], f_pri.astype(np.float32))

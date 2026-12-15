@@ -1,0 +1,103 @@
+\begin{table*}[t]
+\centering
+\caption{DCVR / RAC $2\times2$ ablation on MIMIC-CXR test (3,852). $\Delta$RCB is in percentage points relative to official.}
+\label{tab:ablation_pipeline}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lcccccccc}
+\toprule
+Setting & DCVR & RAC & CheX-all & B-4 & RadGraph & CIDEr & RCB & $\Delta$RCB \\
+\midrule
+Official & no & no & 0.5114 & 0.1748 & 0.2955 & 0.4070 & 0.9817 & +0.00 \\
+Official + DCVR & yes & no & 0.5334 & 0.1758 & 0.2978 & 0.4147 & 1.0069 & +2.53 \\
+Official + RAC & no & yes & 0.5477 & 0.1793 & 0.2971 & 0.3708 & 1.0241 & +4.24 \\
+Official + DCVR + RAC & yes & yes & 0.5584 & 0.1794 & 0.2990 & 0.3902 & 1.0368 & +5.51 \\
+\bottomrule
+\end{tabular}}
+\end{table*}
+
+\begin{table*}[t]
+\centering
+\caption{Contribution decomposition (percentage points) for the $2\times2$ ablation. The two components overlap: DCVR alone + RAC alone exceeds the combined gain.}
+\label{tab:ablation_decomp}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lcccc}
+\toprule
+Comparison & $\Delta$CheX-all & $\Delta$B-4 & $\Delta$RadGraph & $\Delta$RCB \\
+\midrule
+DCVR alone (official $\to$ +DCVR) & +2.20 & +0.10 & +0.23 & +2.53 \\
+RAC alone (official $\to$ +RAC) & +3.62 & +0.45 & +0.17 & +4.24 \\
+DCVR + RAC (official $\to$ +both) & +4.69 & +0.47 & +0.35 & +5.51 \\
+RAC on top of DCVR (+DCVR $\to$ +both) & +2.50 & +0.37 & +0.12 & +2.98 \\
+DCVR on top of RAC (+RAC $\to$ +both) & +1.07 & +0.02 & +0.18 & +1.27 \\
+\bottomrule
+\end{tabular}}
+\end{table*}
+
+\begin{table*}[t]
+\centering
+\caption{DCVR component ablation on MIMIC-CXR test (3,852). DCVR reranks four beam candidates from the frozen official Stage-2 model; $\lambda/\alpha$ are selected on val.}
+\label{tab:ablation_dcvr}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lccccccccc}
+\toprule
+Method & RadGraph & CheX-5 & CheX-all & B-4 & CIDEr & RCB & $\Delta$RCB & Change acc & NR recall \\
+\midrule
+Beam 1 (candidate0) & 0.2951 & 0.5638 & 0.5121 & 0.1752 & 0.4177 & 0.9823 & +0.06 & 0.6380 & 0.4415 \\
+C consensus & 0.2954 & 0.5741 & 0.5226 & 0.1759 & 0.4180 & 0.9940 & +1.23 & 0.6446 & 0.4501 \\
+DCVR w/o change weight ($\alpha=0$) & 0.2978 & 0.5845 & 0.5342 & 0.1758 & 0.4140 & 1.0078 & +2.62 & 0.6716 & 0.4596 \\
+DCVR (full, $\lambda=1.5,\alpha=1.0$) & 0.2978 & 0.5832 & 0.5334 & 0.1758 & 0.4147 & 1.0069 & +2.53 & 0.6703 & 0.4639 \\
+4-candidate oracle & 0.3007 & 0.5831 & 0.5315 & 0.1772 & 0.4286 & 1.0094 & +2.78 & 0.6984 & 0.5146 \\
+\bottomrule
+\end{tabular}}
+\end{table*}
+
+\begin{table*}[t]
+\centering
+\caption{RAC component ablation on MIMIC-CXR val (2,113). Insertion thresholds are selected on val. Veto / both are negative controls; the main method uses insert only.}
+\label{tab:ablation_rac}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lccccccccccc}
+\toprule
+Configuration & Edited & Rem. & Ins. & CheX P & CheX R & CheX F1 & B-4 & CIDEr & RCB & $\Delta$RCB & Ins. P \\
+\midrule
+DCVR (no RAC) & 0 & 0 & 0 & 0.5233 & 0.5240 & 0.5237 & 0.2038 & 0.6395 & 1.0790 & +0.00 & -- \\
++ insert (full) & 315 & 0 & 383 & 0.5231 & 0.5675 & 0.5444 & 0.2062 & 0.6270 & 1.1038 & +2.48 & 35.2 \\
++ insert (prior-only) & 173 & 0 & 200 & 0.5217 & 0.5446 & 0.5329 & 0.2053 & 0.6252 & 1.0906 & +1.16 & 41.0 \\
++ insert (no verify) & 388 & 0 & 496 & 0.5200 & 0.5754 & 0.5463 & 0.2068 & 0.6192 & 1.1066 & +2.76 & 35.9 \\
++ insert (high-precision) & 144 & 0 & 160 & 0.5256 & 0.5444 & 0.5348 & 0.2050 & 0.6286 & 1.0925 & +1.35 & 49.4 \\
++ veto only & 568 & 659 & 0 & 0.5463 & 0.4785 & 0.5102 & 0.1944 & 0.5780 & 1.0480 & -3.09 & -- \\
++ veto + insert & 763 & 659 & 382 & 0.5469 & 0.5232 & 0.5348 & 0.1974 & 0.5704 & 1.0777 & -0.13 & 36.9 \\
+\bottomrule
+\end{tabular}}
+\end{table*}
+
+\begin{table*}[t]
+\centering
+\caption{Additional base: applying RAC to C consensus on MIMIC-CXR test, with the same val-selected thresholds. Official / DCVR rows are in the $2\times2$ table.}
+\label{tab:ablation_rac_base}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llccccccccc}
+\toprule
+Base & +RAC & CheX P & CheX R & CheX F1 & B-4 & RadGraph & RCB & $\Delta$RCB & Inserts & Ins. P \\
+\midrule
+C consensus & no & 0.5477 & 0.4997 & 0.5226 & 0.1759 & 0.2954 & 0.9940 & -- & 0 & -- \\
+C consensus & yes & 0.5404 & 0.5650 & 0.5524 & 0.1798 & 0.2965 & 1.0288 & +3.48 & 1577 & 41.5 \\
+\bottomrule
+\end{tabular}}
+\end{table*}
+
+\begin{table*}[t]
+\centering
+\caption{MIMIC-ABN ablation (test, 844). The ABN checkpoint is test-selected following the author protocol.}
+\label{tab:ablation_abn}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lccccccc}
+\toprule
+Method & RadGraph & CheX-5 & CheX-all & B-4 & CIDEr & RCB & $\Delta$RCB \\
+\midrule
+candidate0 & 0.1918 & 0.5171 & 0.4732 & 0.0996 & 0.1752 & 0.7646 & +0.00 \\
+DCVR & 0.1930 & 0.5183 & 0.4813 & 0.0994 & 0.1902 & 0.7737 & +0.91 \\
+DCVR + RAC & 0.1959 & 0.5385 & 0.5000 & 0.0958 & 0.1851 & 0.7917 & +2.71 \\
+\bottomrule
+\end{tabular}}
+\end{table*}

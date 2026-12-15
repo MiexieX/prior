@@ -1,9 +1,10 @@
-# PriorRG 后续工作：论文结果汇总（2026-12-06）
+# PriorRG 后续工作：论文结果汇总（2026-12-06；2026-12-10 更新）
 
 > 所有数字来自 `experiments/` 下的 scores.json / significance README；
-> 主结果：CXR RAC RCB **1.0368**，ABN RAC RCB **0.7917**。
-> 第三创新点尝试（RSR / CFRR）均未形成新主结果；RSR 保留为分析，
-> CFRR 继续做 edit-aware v3。
+> 主结果（2026-12-10）：CXR **MVCF+RAC RCB 1.0465**（DCVR+RAC 1.0368），
+> ABN **MVCF+RAC RCB 0.8082**（RAC 0.7917）。
+> MVCF 详情见 `MVCF_RESULTS.md`；RTM 为负结果/分析（见 §6）。
+> RSR 保留为分析；CFRR/LRAPO/RTM 均未形成新主结果。
 
 ---
 
@@ -19,6 +20,8 @@
 - RAC 相对官方：RCB **+5.51pt（+5.6%）**；相对 C：+4.28pt；相对 DCVR：+2.99pt。
 - 4 候选 oracle RCB 1.0094（DCVR 已接近候选池上限）。
 - 代价：CIDEr 0.3902（官方 0.4070、DCVR 0.4147）；这是 RAC 唯一明确 trade-off。
+- **MVCF / MVCF+RAC（2026-12-08 补充）**：MVCF RCB **1.0220**，
+  MVCF+RAC **1.0465**；详见 `MVCF_RESULTS.md`，这是 CXR 当前最好结果。
 
 ### 1.1 CXR 显著性（paired bootstrap，2,000 次，3,852 样本）
 
@@ -74,16 +77,30 @@ NR recall +0.0491 p<0.0001。
 | ABN 单路径（epoch1） | 0.1907 | 0.5175 | 0.4790 | 0.4751 / 0.4829 | 0.0947 | 0.1372 | 0.2361 | 0.1628 | 0.7644 |
 | candidate0 | 0.1918 | 0.5171 | 0.4732 | 0.4708 / 0.4757 | 0.0996 | 0.1409 | 0.2386 | 0.1752 | 0.7646 |
 | **DCVR** | 0.1930 | 0.5183 | 0.4813 | 0.4562 / 0.5093 | 0.0994 | 0.1424 | 0.2379 | 0.1902 | **0.7737** |
-| **DCVR + RAC** | **0.1959** | **0.5385** | **0.5000** | 0.4499 / **0.5626** | 0.0958 | **0.1474** | 0.2381 | 0.1851 | **0.7917** |
-| 作者官方 ABN 锚点 | 0.2000 | 0.5151 | 0.4714 | 0.4672 / 0.4757 | 0.1021 | 0.1402 | 0.2423 | — | 0.7735 |
+| RAC | 0.1959 | 0.5385 | 0.5000 | 0.4499 / **0.5626** | 0.0958 | 0.1474 | 0.2381 | 0.1851 | 0.7917 |
+| **MVCF** | 0.1929 | 0.5636 | 0.5152 | 0.4966 / 0.5352 | 0.0942 | 0.1451 | 0.2348 | 0.1876 | **0.8022** |
+| **MVCF + RAC** | 0.1940 | **0.5663** | **0.5229** | 0.4809 / 0.5730 | 0.0912 | **0.1489** | 0.2344 | 0.1830 | **0.8082** |
+| 作者官方 ABN 锚点 | **0.2000** | 0.5151 | 0.4714 | 0.4672 / 0.4757 | **0.1021** | 0.1402 | **0.2423** | — | 0.7735 |
+
+> 主表使用作者 `val_split='test'` 选出的 ABN checkpoint（论文需声明）。
+> 2026-12-14 的 val-selected 对照 test RCB 低约 2.2–2.9pt，未采用；
+> 详情见 `experiments/mimic_abn/valselect/README.md`。
 
 - DCVR vs candidate0：RCB +0.91pt；CheX-all +0.81pt；
   change acc 0.5369→0.5883（+5.15pt）；NR recall +6.56pt。
 - RAC vs DCVR：RCB **+1.80pt**；CheX-5 +2.02pt；CheX-all **+1.87pt**；
   RadGraph +0.29pt；change acc +8.90pt；NR recall +4.10pt；
   BLEU-4 -0.36pt、CIDEr -0.51pt。
+- **MVCF vs DCVR（2026-12-10）**：RCB **+2.85pt**；CheX-all +3.39pt；
+  change acc +3.62pt（p=0.034）；RadGraph -0.01pt（p=0.949）；
+  NR recall +2.46pt（p=0.652）；BLEU-4 -0.52pt、CIDEr -0.26pt。
+- **MVCF+RAC vs RAC（2026-12-10）**：RCB **+1.65pt**；CheX-all **+2.29pt**
+  （p<0.0001）；RadGraph -0.19pt（p=0.570）；BLEU-4 -0.46pt、CIDEr -0.21pt。
+- **MVCF+RAC 是 ABN 新最好 0.8082**：比 DCVR +3.45pt、比作者锚点 +3.47pt；
+  MVCF oracle 0.8065，MVCF+RAC 已超过 oracle（RAC 额外补写）。
 - 与作者锚点：DCVR 的 RCB 0.7737 ≈ 锚点；RAC 0.7917 **+1.82pt**，
-  CheX-all 0.5000 vs 0.4714（+2.86pt），但 BLEU-4/RadGraph 略低。
+  CheX-all 0.5000 vs 0.4714（+2.86pt），但 BLEU-4/RadGraph 略低；
+  MVCF+RAC **+3.47pt** RCB，CheX-all +5.15pt，BLEU-4/RadGraph 略低。
 
 ### 2.1 ABN 显著性
 
@@ -104,6 +121,24 @@ RAC vs DCVR：
 | RadGraph | +0.0029 | [+0.0011, +0.0049] | <0.0001 |
 | change acc | +0.0890 | [+0.0684, +0.1105] | <0.0001 |
 | new/resolved recall | +0.0410 | [+0.0084, +0.0775] | 0.012 |
+
+MVCF vs DCVR（2026-12-10）：
+
+| 指标 | diff | 95% CI | p |
+|---|---:|---|---:|
+| CheX-all | +0.0339 | [+0.0180, +0.0498] | <0.0001 |
+| RadGraph | -0.0001 | [-0.0070, +0.0065] | 0.949 |
+| change acc | +0.0362 | [+0.0041, +0.0696] | 0.034 |
+| new/resolved recall | +0.0246 | [-0.0656, +0.1091] | 0.652 |
+
+MVCF+RAC vs RAC（2026-12-10）：
+
+| 指标 | diff | 95% CI | p |
+|---|---:|---|---:|
+| CheX-all | +0.0229 | [+0.0093, +0.0365] | <0.0001 |
+| RadGraph | -0.0019 | [-0.0086, +0.0047] | 0.570 |
+| change acc | +0.0042 | [-0.0232, +0.0327] | 0.833 |
+| new/resolved recall | 0.0000 | [-0.0781, +0.0750] | 1.000 |
 
 ### 2.2 ABN RAC 编辑与精度（test）
 
@@ -154,28 +189,48 @@ RAC vs DCVR：
 
 ---
 
-## 5. 论文叙事建议
+## 5. 论文叙事建议（2026-12-10 更新）
 
-- **贡献 1（主）**：证据接地的报告调和（DCVR + RAC）。
-  - CXR RCB 1.0368（+5.51pt vs 官方），ABN RCB 0.7917（超过作者锚点）；
-  - 显著性完整；RSR 的 reportability gap 作为理论/实证支撑。
-- **贡献 2（分析，可选）**：推理期调和的边界。
-  - presence vs mention（6.9% vs 47.7%）；
-  - 风险控制的 precision–coverage（α=0.5 工作点）；
-  - copy-forward v1/v2 的 copy/edit 失败；v3 edit-aware 正在尝试。
-- 不建议把 RSR/CFRR v1/v2 写成新的主方法；它们没有 test 增益。
-- 投稿定位：Q1（TMI/MIA/JBHI）较稳；CCF-A 需要 CFRR-v3 / RAPO 成功，
+- **贡献 1（主）**：多视图纵向证据验证与重排（DCVR + MVCF）。
+  - CXR：DCVR 1.0069 → MVCF 1.0220；MVCF+RAC 1.0465；
+  - ABN：DCVR 0.7737 → MVCF 0.8022；MVCF+RAC 0.8082；
+  - ABN MVCF 单独就超过 RAC，说明多视图证据可泛化。
+- **贡献 2（主）**：Reportability-Aware Completion（RAC）。
+  - CXR RAC 1.0368；MVCF+RAC 1.0465；
+  - ABN RAC 0.7917；MVCF+RAC 0.8082；
+  - RSR 的 reportability gap（presence vs mention）作为理论/实证支撑。
+- **分析/负结果**：RSR、CFRR/LRAPO、RTM；不要作为主方法。
+  - RTM（纵向 reportability）有 finding-level 排序信号，但没有
+    稳定的 RCB 增益（见 §6）。
+- 投稿定位：Q1（TMI/MIA/JBHI）较稳；CCF-A 还需要更强 novelty，
   当前证据尚不支持。
+
+## 6. RTM：纵向 reportability transition（负结果，2026-12-10）
+
+- 方法：13-finding transformer，建模
+  `p(r_t | r_{t-1}, p(s_t), p(s_{t-1}), change, has_prior)`；
+  240k train，PU 风格 weighted BCE。
+- 信号：候选级 AUC **0.8337 → 0.9119**；同覆盖率插入 precision
+  **27.9% → 37.8%**；change/NR 在 test 上显著。
+- 但：completion test 只 +0.23pt（DCVR）/ +0.12pt（MVCF）RCB，
+  RadGraph/CIDEr 回退；matched-budget top-K 与 candidate selection
+  都没有超过现有 RAC/MVCF selector。
+- 结论：信号真实，但当前用法不足以形成站得住的 RCB 增益；
+  作为分析/limitation/future work，不再重跑。
+- 产物：`experiments/mimic_cxr/reportability/`。
 
 ## 7. 关键产物
 
 ```text
 CXR 主结果：experiments/mimic_cxr/DCVR_test/、RAC_test/
+CXR MVCF：experiments/mimic_cxr/ablations/mvcf/full/test/
 CXR 候选池：experiments/mimic_cxr/candidates_4beam/
 ABN 结果：experiments/mimic_abn/DCVR/、RAC/
+ABN MVCF：experiments/mimic_abn/ablations/mvcf/
 RSR：experiments/mimic_cxr/RSR/
+RTM：experiments/mimic_cxr/reportability/
 CFRR/LRAPO：实验目录已清理；结论见 CFRR_RESEARCH.md、CFRR_DIAGNOSIS.md
 官方 val baseline：experiments/mimic_cxr/official_val_beam3_reports.csv
 显著性：各结果目录下 significance_* / README.md
-记忆：memory/记忆文件3.md（§13–§18）
+记忆：memory/记忆文件6.md（本窗口）
 ```

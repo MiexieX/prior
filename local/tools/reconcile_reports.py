@@ -72,6 +72,9 @@ def parse_args():
     p.add_argument("--sectioned_csv", default="/srv/datasets/mimic_cxr/mimic_cxr_sectioned.csv")
     p.add_argument("--cache_dir", default="/tmp/change_pilot/probe_cache_val")
     p.add_argument("--probe_path", default="/tmp/change_pilot/probe_mention_240k/probes.pt")
+    p.add_argument("--pcur_npz", default=None,
+                   help="optional npz with ids + p to override current-state scores "
+                        "(e.g., multi-view fused p_cur)")
     p.add_argument("--ckpt_dir", default="checkpoints")
     p.add_argument("--out_dir", default="experiments/reconcile_val")
     p.add_argument("--t_remove", type=float, default=0.5)
@@ -118,6 +121,13 @@ def load_probe_scores(args):
     f_pri = (cache["f_pri"] - scaler["pri_mean"]) / scaler["pri_std"]
     p_cur = cpv.predict_state(models["current"], f_cur.astype(np.float32))
     p_pri = cpv.predict_state(models["prior"], f_pri.astype(np.float32))
+    if getattr(args, "pcur_npz", None):
+        ext = np.load(args.pcur_npz, allow_pickle=True)
+        ext_map = {str(sid): k for k, sid in enumerate(ext["ids"])}
+        p_cur = np.stack([
+            ext["p"][ext_map[sid]] if str(sid) in ext_map else p_cur[i]
+            for i, sid in enumerate(cache["ids"])])
+        print(f"overrode p_cur from {args.pcur_npz}", flush=True)
     return {sid: i for i, sid in enumerate(cache["ids"])}, p_cur, p_pri
 
 
