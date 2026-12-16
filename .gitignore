@@ -4,3 +4,12 @@ __pycache__/
 *.pt
 *.pth
 *.ckpt
+
+# Not part of the code/config repository
+memory/
+paper_results/
+paper_package/
+experiments/
+data/
+checkpoints/
+PriorRG/
